@@ -103,9 +103,9 @@ class Context:
         ).fetchone()[0]
         return orders + offers
 
-    def audit(self, kind, ref, zone, qty, detail=""):
+    def audit(self, kind, ref, zone, qty, detail="", *, actor=None):
         self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
-                        (kind, ref, self.actor, zone, qty, self.now, detail))
+                        (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail))
 
     def mail(self, account, kind, ref, body, status="sent"):
         return self.db.execute("INSERT INTO mail(account,kind,ref,body,status,at) VALUES(?,?,?,?,?,?)",
