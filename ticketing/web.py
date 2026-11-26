@@ -89,28 +89,41 @@ class Context:
         if self.role not in roles:
             raise Problem("請切換至有權操作的本機測試身分。", 403)
 
-    def free(self, zone):
-        row = self.db.execute("SELECT quota FROM zones WHERE code=?", (zone,)).fetchone()
+    def sale_options(self):
+        return self.db.execute("SELECT * FROM sale_options ORDER BY zone, choice<>zone, price")
+
+    def sale_option(self, choice):
+        row = self.db.execute("SELECT * FROM sale_options WHERE choice=?", (choice,)).fetchone()
         if not row:
-            raise Problem("沒有這個票區。")
-        return row["quota"] - self._occupied("zone", zone)
+            raise Problem("沒有這個票區與價格選項。")
+        return row
+
+    def free(self, zone, price=None):
+        quota = self.db.execute(
+            "SELECT SUM(quota) FROM sale_options WHERE zone=? AND (? IS NULL OR price=?)", (zone, price, price),
+        ).fetchone()[0]
+        if quota is None:
+            raise Problem("沒有這個票區與價格選項。")
+        return quota - self._occupied("zone", zone, price)
 
     def remaining(self, account):
         return 2 - self._occupied("account", account)
 
-    def _occupied(self, column, value):
+    def _occupied(self, column, value, price=None):
+        selection = f"{column}=? AND (? IS NULL OR price=?)"
+        parameters = (value, price, price)
         orders = self.db.execute(
-            f"SELECT COALESCE(SUM(qty),0) FROM orders WHERE {column}=? AND status IN ('pending','confirming','paid')",
-            (value,),
+            f"SELECT COALESCE(SUM(qty),0) FROM orders WHERE {selection} AND status IN ('pending','confirming','paid')",
+            parameters,
         ).fetchone()[0]
         offers = self.db.execute(
-            f"SELECT COALESCE(SUM(qty),0) FROM waitlist WHERE {column}=? AND status='offered'", (value,)
+            f"SELECT COALESCE(SUM(qty),0) FROM waitlist WHERE {selection} AND status='offered'", parameters,
         ).fetchone()[0]
         return orders + offers
 
     def audit(self, kind, ref, zone, qty, detail="", *, actor=None):
-        self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
-                        (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail))
+        return self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
+                               (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail)).lastrowid
 
     def mail(self, account, kind, ref, body, status="sent"):
         return self.db.execute("INSERT INTO mail(account,kind,ref,body,status,at) VALUES(?,?,?,?,?,?)",
