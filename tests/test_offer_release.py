@@ -17,6 +17,42 @@ class OfferRelease(OfferJourney):
     def checkout_fields(self, actor, link):
         return {**self.form_fields(self.get(link, actor), "/offer/checkout"), **CONTACT}
 
+    def test_replaying_a_registration_form_after_checkout_or_withdrawal_keeps_the_original_entry(self):
+        def registration(zone):
+            return dict(self.form_fields(self.get("/", "alice"), "/waitlist", f'value="{zone}"'), qty=1)
+
+        for ending in ("paid", "withdrawn"):
+            with self.subTest(ending=ending):
+                self.configure(capacities=(1, 0))
+                hold = self.hold()
+                original_form = registration("A")
+                original, = registration_ids(self.post("/waitlist", "alice", **original_form))
+                same_demand = registration("A")
+                self.post("/waitlist", "alice", **same_demand)
+                self.register("bob")
+                self.release(hold)
+                if ending == "paid":
+                    link = self.offer_link(inbox(self.get("/me", "alice")), original)
+                    pending = self.post("/offer/checkout", "alice", **self.checkout_fields("alice", link))
+                    self.post("/pay", "alice", **self.form_fields(pending, "/pay"), outcome="success")
+                else:
+                    support = self.get("/support", "staff")
+                    self.post("/offer/relinquish", "staff", **self.relinquish_fields(support, original))
+
+                replay = self.post("/waitlist", "alice", **original_form)
+                self.assertEqual(registration_ids(replay), {original})
+                self.assertEqual(inbox(replay).count("候補登記信"), 1)
+                changed = self.post("/waitlist", "alice", **registration("B"))
+                newer, = registration_ids(changed) - {original}
+                for old_form in (same_demand, original_form):
+                    replay = self.post("/waitlist", "alice", **old_form)
+                    self.assertEqual(registration_ids(replay), {original, newer})
+                    self.assertIn("狀態：候補中", self.record(replay, newer))
+                    self.assertEqual(inbox(replay).count("候補登記信"), 2)
+                fresh = self.post("/waitlist", "alice", **registration("A"))
+                new, = registration_ids(fresh) - {original, newer}
+                self.assertIn("狀態：候補中", self.record(fresh, new))
+
     def test_staff_relinquishes_the_selected_whole_offer_once(self):
         self.configure(capacities=(2, 2))
         alice, bob, support = self.offer_to_alice_ahead_of_bob(qty=2)

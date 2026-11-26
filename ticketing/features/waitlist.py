@@ -1,13 +1,21 @@
+import secrets
+
 from ticketing.features.offer_release import can_relinquish
 from ticketing.features.offers import can_open_offer
 from ticketing.features.reconciliation import MATCHING_CASES, mail_receipt, release_destinations, search_params, support_link
-from ticketing.web import Problem, command, esc, form, offer_link, reference, stamp, view
+from ticketing.web import Problem, command, esc, extra_schema, form, offer_link, reference, stamp, view
 
 
 STATUS = {
     "waiting": "候補中", "offered": "已獲配", "ordered": "已確認結帳",
     "withdrawn": "已放棄獲配", "expired": "獲配已逾期", "replaced": "已更換需求",
 }
+
+extra_schema.append("""
+CREATE TABLE IF NOT EXISTS registration_requests(
+ account TEXT NOT NULL, request_key TEXT NOT NULL, wait_id TEXT NOT NULL REFERENCES waitlist(id),
+ PRIMARY KEY(account,request_key));
+""")
 
 
 def active_registration(ctx):
@@ -38,7 +46,8 @@ def registration_entries(ctx):
         label = f'{option["zone"]} 區 NT${option["price"]:,}'
         fields = (f'<label>{esc(label)} 已售罄，需求張數 <select name="qty" required>'
                   f'<option value="" disabled selected>請選擇</option>{options}</select></label>')
-        entries.append(form("/waitlist", fields, f"登記 {label} 候補", zone=option["choice"]))
+        entries.append(form("/waitlist", fields, f"登記 {label} 候補", zone=option["choice"],
+                            request_key=secrets.token_urlsafe(18)))
     return (f"<section><h2>售罄票區候補</h2><p>本場剩餘購買額度：{remaining} 張。登記僅取得排隊資格。"
             "重送相同需求保留原登記；換區、改單價或改張數會重新排到隊尾。</p>" + "".join(entries) + "</section>")
 
@@ -46,6 +55,20 @@ def registration_entries(ctx):
 @command("/waitlist")
 def register(ctx):
     ctx.require("buyer")
+    key = ctx.data.get("request_key")
+    if key:
+        prior = ctx.db.execute("SELECT wait_id FROM registration_requests WHERE account=? AND request_key=?",
+                               (ctx.actor, key)).fetchone()
+        if prior:
+            return f'/me#{prior["wait_id"]}'
+    wait_id = register_demand(ctx)
+    if key:
+        ctx.db.execute("INSERT INTO registration_requests(account,request_key,wait_id) VALUES(?,?,?)",
+                       (ctx.actor, key, wait_id))
+    return f"/me#{wait_id}"
+
+
+def register_demand(ctx):
     if ctx.now >= ctx.cutoff:
         raise Problem("售票已截止，候補登記已停止。")
     option = ctx.sale_option(ctx.data.get("zone"))
@@ -55,7 +78,7 @@ def register(ctx):
     qty = int(qty)
     active = active_registration(ctx)
     if active and (active["zone"], active["price"], active["qty"]) == (zone, price, qty):
-        return "/me"
+        return active["id"]
     if active and active["status"] == "offered":
         raise Problem("已獲配；如要放棄獲配，請聯絡客服。")
     if ctx.free(zone, price) != 0:
@@ -72,7 +95,7 @@ def register(ctx):
     )
     ctx.mail(ctx.actor, "registration", wait_id,
              f"候補登記信：{zone} 區，需求 {qty} 張，含費單價 NT${price:,}。目前僅取得排隊資格，尚無付款名額，不能憑此入場。")
-    return "/me"
+    return wait_id
 
 
 def history(ctx, title, account=None):
