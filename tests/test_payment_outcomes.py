@@ -203,6 +203,7 @@ class PaymentOutcomes(Journey):
                     self.assertIn("剩餘購買額度：2 張", event)
                     recorded = self.support_order_text(order_id)
                     self.assertEqual(recorded.count("A 區釋回 1 張"), 1)
+                    self.assertIn("釋回時間：12/19 18:10:01", recorded)
                     self.assertIn("操作者：system", recorded)
 
     def test_stale_support_result_cannot_release_a_later_unconfirmed_attempt_on_the_same_order(self):
@@ -221,6 +222,24 @@ class PaymentOutcomes(Journey):
         self.assertIn("A 區 · 1 張 · 付款確認中", visible_text(self.get("/me", "alice")))
         self.post("/pay/resolve", "staff", **second)
         self.assertIn("A 區 · 1 張 · 已付款", visible_text(self.get("/me", "alice")))
+
+    def test_replaying_the_original_payment_form_cannot_restart_a_resolved_attempt(self):
+        order_id, pending = self.hold()
+        original = self.form_fields(pending, "/pay", order_id, "unknown")
+        self.post("/pay", "alice", **original)
+        support = f"/support?q={order_id}"
+        resolve = self.form_fields(self.get(support, "staff"), "/pay/resolve", order_id, "failure")
+        self.post("/pay/resolve", "staff", **resolve)
+
+        self.request("POST", "/pay", "alice", **original)
+        reopened = self.get("/me", "alice")
+        self.assertIn("A 區 · 1 張 · 待付款", visible_text(reopened))
+        self.assertEqual(self.support_order_text(order_id).count("已送付，結果未明"), 1)
+        retry = self.form_fields(reopened, "/pay", order_id, "unknown")
+        self.assertNotEqual(retry, original)
+        confirming = self.post("/pay", "alice", **retry)
+        self.assertIn("A 區 · 1 張 · 付款確認中", visible_text(confirming))
+        self.assertEqual(self.support_order_text(order_id).count("已送付，結果未明"), 2)
 
     def test_requesting_a_refund_neither_releases_paid_capacity_nor_invalidates_the_ticket(self):
         self.configure(capacities=(1, 1))

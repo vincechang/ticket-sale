@@ -1,7 +1,5 @@
 import re
-from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from threading import Barrier
 
 from tests.journey import Journey
 from tests.test_orders import OrderForm, order_ids, visible_text
@@ -12,7 +10,7 @@ class PaidOrders(Journey):
     def order_form(self, page, zone, qty):
         fields = OrderForm(page).fields
         self.assertTrue(fields.get("request_key"))
-        fields.update(zone=zone, qty=qty, name="購票人", email="buyer@example.test", phone="0912345678")
+        fields.update(zone=zone, qty=qty, name="購票人", email="alice@example.test", phone="0912345678")
         return fields
 
     def order_card(self, page, order_id):
@@ -24,8 +22,8 @@ class PaidOrders(Journey):
         for fields in re.findall(r'<form\b[^>]*action="/pay"[^>]*>.*?</form>', card, re.S):
             if 'name="outcome"' in fields and 'value="success"' in fields:
                 self.assertIn('method="post"', fields)
-                return {"order_id": re.search(r'name="order_id" value="([^"]+)"', fields)[1],
-                        "outcome": "success"}
+                hidden = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', fields))
+                return dict(hidden, outcome="success")
         self.fail("原單沒有可送出的付款成功表單")
 
     def tickets(self, card):
@@ -78,14 +76,9 @@ class PaidOrders(Journey):
         self.assertNotIn("電子票", inbox(pending))
         self.assertIn("B 區 · 含費單價 NT$1,200 · 可購 1 張", visible_text(self.get("/")))
 
-        gate = Barrier(2, timeout=10)
-
-        def click(_):
-            gate.wait()
-            return self.post("/pay", "alice", **payment)
-
-        with ThreadPoolExecutor(max_workers=2) as buyers:
-            first, double_click = buyers.map(click, range(2))
+        responses = self.submit_together([("/pay", "alice", payment)] * 2)
+        self.assertEqual([status for status, _, _ in responses], [303, 303])
+        first, double_click = (self.get(location, "alice") for _, location, _ in responses)
 
         tickets = self.tickets(self.order_card(first, order_id))
         self.assertEqual(len(tickets), 2)

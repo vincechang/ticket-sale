@@ -54,6 +54,22 @@ class WaitlistRegistration(Journey):
         self.assertIn("登記時間：12/19 18:00:00", repeat)
         self.assertIn("需求 2 張", repeat)
 
+    def test_replaying_a_pre_upgrade_registration_form_leaves_a_newer_demand_at_its_place(self):
+        self.configure(capacities=(0, 0))
+        old_form = dict(zone="A", qty=1)  # The previously issued form had no request key.
+        original, = registration_ids(self.post("/waitlist", "alice", **old_form))
+        newer, = registration_ids(self.post("/waitlist", "alice", zone="B", qty=1)) - {original}
+        replay = self.post("/waitlist", "alice", **old_form)
+        self.assertEqual(registration_ids(replay), {original, newer})
+        self.assertEqual(inbox(replay).count("候補登記信"), 2)
+        self.assertIn("B 區 · 需求 1 張 · 狀態：候補中", replay)
+
+        fresh = next(entry for entry in registration_forms(self.get("/", "alice")) if 'value="A"' in entry)
+        fields = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', fresh))
+        rejoined = self.post("/waitlist", "alice", **fields, qty=1)
+        self.assertEqual(len(registration_ids(rejoined)), 3)
+        self.assertIn("A 區 · 需求 1 張 · 狀態：候補中", rejoined)
+
     def test_switching_zone_or_quantity_rejoins_after_other_buyers_and_keeps_history(self):
         self.configure(capacities=(0, 0))
         original, = registration_ids(self.post("/waitlist", "alice", zone="A", qty=1))

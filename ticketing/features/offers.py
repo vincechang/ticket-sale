@@ -47,15 +47,19 @@ def notify_offers(ctx):
             ctx.audit("offer_mail_failed", offer["id"], offer["zone"], offer["qty"], "本機信箱暫時無法接收", actor="system")
 
 
-def can_open_offer(offer, now):
-    return offer["order_id"] is not None or (offer["status"] == "offered" and now < offer["deadline"])
+def awaiting_checkout(offer, now):
+    return offer["order_id"] is None and offer["status"] == "offered" and now < offer["deadline"]
+
+
+def can_resend_offer(offer, now):
+    return awaiting_checkout(offer, now) or (offer["order_status"] == "pending" and now < offer["deadline"])
 
 
 def own_offer(ctx, wait_id):
     offer = ctx.db.execute("SELECT * FROM waitlist WHERE id=? AND account=?", (wait_id, ctx.actor)).fetchone()
     if not offer:
         raise Problem("找不到這筆候補登記。", 404)
-    if not can_open_offer(offer, ctx.now):
+    if not offer["order_id"] and not awaiting_checkout(offer, ctx.now):
         raise Problem("這筆候補目前無法確認結帳。", 409)
     return offer
 
@@ -89,14 +93,15 @@ def checkout(ctx):
 def resend_notice(ctx):
     ctx.require("support")
     notice = ctx.db.execute(
-        """SELECT w.*, m.id AS mail_id, m.status AS delivery FROM waitlist w
+        """SELECT w.*, o.status AS order_status, m.id AS mail_id, m.status AS delivery FROM waitlist w
+           LEFT JOIN orders o ON o.id=w.order_id
            JOIN mail m ON m.kind='offer' AND m.ref=w.id WHERE w.id=?""", (ctx.data.get("wait_id"),),
     ).fetchone()
     if not notice:
         raise Problem("找不到這封獲配通知。", 404)
+    if not can_resend_offer(notice, ctx.now):
+        raise Problem("這筆獲配目前無法付款。", 409)
     if notice["delivery"] == "failed":
-        if not can_open_offer(notice, ctx.now):
-            raise Problem("這筆獲配已失效。", 409)
         status = attempt_delivery(ctx)
         ctx.db.execute("UPDATE mail SET status=?,at=? WHERE id=?", (status, ctx.now, notice["mail_id"]))
         detail = "重送失敗" if status == "failed" else "已重送原獲配通知"

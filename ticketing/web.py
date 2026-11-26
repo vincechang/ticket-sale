@@ -20,6 +20,7 @@ IDENTITIES = {
     "staff": ("客服", "support"), "ops": ("營運", "ops"),
 }
 BUYER_EMAILS = {actor: f"{actor}@example.test" for actor, (_, role) in IDENTITIES.items() if role == "buyer"}
+VENUE_CAPACITY = {"A": 160, "B": 240}
 PAGES = {"/": "活動", "/me": "個人頁", "/support": "客服", "/ops": "營運"}
 views = defaultdict(list)
 commands = {}
@@ -52,6 +53,27 @@ def settle(priority):
     return register
 
 
+def run_maintenance(ctx, *, not_before=None):
+    through = ctx.now
+    hooks = sorted(maintenance, key=lambda item: item[0])
+    while True:
+        deadline = ctx.db.execute("""
+            SELECT MIN(due) FROM (
+              SELECT MIN(deadline) AS due FROM orders WHERE status='pending'
+              UNION ALL
+              SELECT MIN(deadline) FROM waitlist WHERE status='offered' AND order_id IS NULL)
+        """).fetchone()[0]
+        due = through if deadline is None else deadline
+        if not_before is not None:
+            # A command can make an overdue hold releasable only now (verified nonpayment).
+            due = max(due, not_before)
+        ctx.now = min(due, through)
+        for _, hook in hooks:
+            hook(ctx)
+        if ctx.now == through:
+            return
+
+
 def esc(value):
     return html.escape(str(value), quote=True)
 
@@ -69,9 +91,9 @@ def form(path, fields, label, **hidden):
     return f'<form method="post" action="{esc(path)}">{inputs}{fields}<button>{esc(label)}</button></form>'
 
 
-def offer_link(wait_id):
+def offer_link(wait_id, label="開啟專屬獲配入口"):
     url = "/me?" + urlencode({"offer": wait_id}) + "#offer"
-    return f'<a href="{esc(url)}">開啟專屬獲配入口</a>'
+    return f'<a href="{esc(url)}">{esc(label)}</a>'
 
 
 class Problem(Exception):
@@ -129,9 +151,10 @@ class Context:
         return self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
                                (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail)).lastrowid
 
-    def mail(self, account, kind, ref, body, status="sent"):
-        return self.db.execute("INSERT INTO mail(account,kind,ref,body,status,at) VALUES(?,?,?,?,?,?)",
-                               (account, kind, ref, body, status, self.now)).lastrowid
+    def mail(self, account, kind, ref, body, status="sent", *, recipient=None):
+        address = BUYER_EMAILS[account] if recipient is None else recipient
+        return self.db.execute("INSERT INTO mail(account,recipient,kind,ref,body,status,at) VALUES(?,?,?,?,?,?,?)",
+                               (account, address, kind, ref, body, status, self.now)).lastrowid
 
 
 SCHEMA = """
@@ -146,7 +169,7 @@ CREATE TABLE IF NOT EXISTS waitlist(
  price INTEGER NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, deadline INTEGER, order_id TEXT REFERENCES orders(id));
 CREATE UNIQUE INDEX IF NOT EXISTS active_waitlist ON waitlist(account) WHERE status IN ('waiting','offered');
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,ref TEXT NOT NULL,actor TEXT NOT NULL,zone TEXT NOT NULL,qty INTEGER NOT NULL,at INTEGER NOT NULL,detail TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY,account TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY,account TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL,recipient TEXT);
 """
 
 
@@ -160,10 +183,22 @@ class Application:
         try:
             db.executescript(SCHEMA + "\n" + "\n".join(extra_schema))
             db.execute("BEGIN IMMEDIATE")
+            if "recipient" not in {column["name"] for column in db.execute("PRAGMA table_info(mail)")}:
+                db.execute("ALTER TABLE mail ADD COLUMN recipient TEXT")
+            # Earlier versions delivered to the account, regardless of the order contact.
+            db.executemany("UPDATE mail SET recipient=? WHERE recipient IS NULL AND account=?",
+                           [(email, account) for account, email in BUYER_EMAILS.items()])
             db.execute("INSERT OR IGNORE INTO config(singleton,cutoff) VALUES(1,?)",
                        (int(clock()) + 86400 if cutoff is None else cutoff,))
             for i, (zone, price) in enumerate((("A", 1800), ("B", 1200))):
-                db.execute("INSERT OR IGNORE INTO zones VALUES(?,?,?,?)", (zone, price, capacities[i], reserves[i]))
+                if db.execute("SELECT 1 FROM zones WHERE code=?", (zone,)).fetchone():
+                    continue
+                quota, reserved = capacities[i], reserves[i]
+                if any(type(count) is not int or count < 0 for count in (quota, reserved)):
+                    raise ValueError(f"{zone} 區的可售配額與保留量必須是非負整數。")
+                if quota + reserved > VENUE_CAPACITY[zone]:
+                    raise ValueError(f"{zone} 區的可售配額與保留量合計超過場容 {VENUE_CAPACITY[zone]} 人。")
+                db.execute("INSERT INTO zones VALUES(?,?,?,?)", (zone, price, quota, reserved))
             db.commit()
         finally:
             db.close()
@@ -202,9 +237,7 @@ class Application:
             db.execute("BEGIN IMMEDIATE")
             cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
             ctx = Context(db, actor, data, int(self.clock()) + cfg["offset"], cfg["cutoff"])
-            hooks = [fn for _, fn in sorted(maintenance, key=lambda item: item[0])]
-            for fn in hooks:
-                fn(ctx)
+            run_maintenance(ctx)
             db.execute("SAVEPOINT request")
             try:
                 if method == "POST":
@@ -218,10 +251,10 @@ class Application:
                         location = commands[path](ctx) or "/me"
                     else:
                         raise Problem("找不到此操作。", 404)
+                    command_at = ctx.now
                     cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
                     ctx.now, ctx.cutoff = int(self.clock()) + cfg["offset"], cfg["cutoff"]
-                    for fn in hooks:
-                        fn(ctx)
+                    run_maintenance(ctx, not_before=command_at)
                     headers.append(("Location", location))
                     body, status = "", 303
                 elif path in PAGES:
@@ -270,12 +303,13 @@ def layout(ctx, title, body):
 
 @view("/me")
 def inbox(ctx):
-    rows = ctx.db.execute("SELECT * FROM mail WHERE account=? AND status='sent' ORDER BY id DESC", (ctx.actor,))
+    rows = ctx.db.execute("SELECT * FROM mail WHERE recipient=? COLLATE NOCASE AND status='sent' ORDER BY id DESC",
+                          (BUYER_EMAILS[ctx.actor],))
     messages = []
     for row in rows:
         ref = esc(row["ref"])
         body = esc(row["body"])
-        if row["kind"] == "ticket":
+        if row["kind"] == "ticket" and row["account"] == ctx.actor:
             ref = f'<a href="/me#{ref}">{ref}</a>'
         elif row["kind"] == "offer":
             body += " " + offer_link(row["ref"])

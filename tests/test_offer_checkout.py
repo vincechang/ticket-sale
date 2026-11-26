@@ -1,7 +1,5 @@
 import re
-from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from threading import Barrier
 from urllib.parse import urlsplit
 
 from tests.journey import Journey
@@ -205,25 +203,59 @@ class OfferCheckout(OfferJourney):
         page = self.get("/me", "bob")
         tabs = [self.offer_link(part, wait_id) for part in (inbox(page), self.record(page, wait_id))]
         forms = [self.form_fields(self.get(url, "bob"), "/offer/checkout") for url in tabs]
-        gate = Barrier(2, timeout=10)
-
-        def confirm(fields):
+        for fields in forms:
             fields.update(CONTACT, zone="A", qty=1, price=1, deadline=self.now, account="alice")
-            gate.wait()
-            return self.request("POST", "/offer/checkout", "bob", **fields)
-
-        with ThreadPoolExecutor(max_workers=2) as buyers:
-            first, replay = buyers.map(confirm, forms)
+        first, replay = self.submit_together([("/offer/checkout", "bob", fields) for fields in forms])
         self.assertEqual((first[0], replay[0]), (303, 303))
-        self.assertEqual(first[1]["Location"], replay[1]["Location"])
-        pending = self.get(first[1]["Location"], "bob")
+        self.assertEqual(first[1], replay[1])
+        pending = self.get(first[1], "bob")
         order_id, = order_ids(pending)
-        self.assertEqual(first[1]["Location"], f"/me#{order_id}")
+        self.assertEqual(first[1], f"/me#{order_id}")
         self.assertIn("B 區 · 2 張 · 待付款", visible_text(pending))
         self.assertIn("含費單價 NT$1,200 · 合計 NT$2,400", visible_text(pending))
         for part in ("B 區 · 含費單價 NT$1,200 · 可購 0 張", "剩餘購買額度：0 張"):
             self.assertIn(part, visible_text(self.get("/", "bob")))
         self.assertFalse(order_ids(self.get("/me", "alice")))
+
+    def test_failed_offer_mail_can_only_be_resent_while_its_original_order_is_payable(self):
+        for ending in ("cancelled", "confirming", "paid", "expired"):
+            with self.subTest(ending=ending):
+                self.now = self.start
+                self.configure(capacities=(1, 1))
+                original = self.hold()
+                bob = self.register("bob")
+                alice = self.register("alice")
+                self.post("/demo/offer-mail", "ops")
+                resend = self.form_fields(self.record(self.release(original), bob), "/offer/resend")
+                link = self.offer_link(self.record(self.get("/me", "bob"), bob), bob)
+                checkout = self.form_fields(self.get(link, "bob"), "/offer/checkout")
+                checkout.update(CONTACT)
+                pending = self.post("/offer/checkout", "bob", **checkout)
+                order_id, = order_ids(pending)
+                self.assertIn('action="/offer/resend"', self.record(self.get("/support", "staff"), bob))
+
+                if ending == "cancelled":
+                    self.release(order_id)
+                elif ending == "expired":
+                    self.now += 3600
+                else:
+                    payment = self.form_fields(pending, "/pay")
+                    self.post("/pay", "bob", **payment, outcome="success" if ending == "paid" else "unknown")
+
+                support = self.get("/support", "staff")
+                self.assertNotIn('action="/offer/resend"', self.record(support, bob))
+                self.assertEqual(self.request("POST", "/offer/resend", "staff", **resend)[0], 409)
+                self.assertNotIn("候補獲配通知", inbox(self.get("/me", "bob")))
+                historical = self.get(link, "bob")
+                self.assertNotIn('action="/pay"', self.order_card(historical, order_id))
+                self.assertNotIn('action="/offer/checkout"', historical)
+                if ending in ("cancelled", "expired"):
+                    self.assertIn("狀態：已獲配", self.record(support, alice))
+                if ending == "confirming":
+                    verify = self.form_fields(support, "/pay/resolve")
+                    self.post("/pay/resolve", "staff", **verify, outcome="failure")
+                    self.post("/offer/resend", "staff", **resend)
+                    self.assertIn("付款期限：12/19 19:00:00", inbox(self.get("/me", "bob")))
 
     def test_first_confirmation_requires_the_owner_valid_contact_and_an_unexpired_offer(self):
         self.configure(capacities=(1, 1))

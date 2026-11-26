@@ -16,11 +16,15 @@ CREATE INDEX IF NOT EXISTS mail_by_ref ON mail(ref,kind);
 
 
 MATCHING_CASES = """
-WITH matches(wait_id,order_id) AS (
- SELECT w.id,w.order_id FROM waitlist w LEFT JOIN orders o ON o.id=w.order_id
- WHERE :q='' OR :q COLLATE NOCASE IN (w.id,w.order_id,o.email) OR w.account=:mailbox
+WITH matching_refs(ref) AS (
+ SELECT id FROM orders WHERE :q='' OR :q COLLATE NOCASE IN (id,email) OR account=:mailbox
+ UNION ALL SELECT id FROM waitlist WHERE :q='' OR id=:q COLLATE NOCASE OR account=:mailbox
+ UNION ALL SELECT ref FROM mail WHERE recipient=:q COLLATE NOCASE
+ UNION ALL SELECT order_id FROM tickets WHERE holder=:mailbox
+), matches(wait_id,order_id) AS (
+ SELECT id,order_id FROM waitlist WHERE id IN matching_refs OR order_id IN matching_refs
  UNION ALL
- SELECT NULL,id FROM orders WHERE :q='' OR :q COLLATE NOCASE IN (id,email)
+ SELECT NULL,id FROM orders WHERE id IN matching_refs
 )
 """
 
@@ -52,25 +56,28 @@ def support_link(ref):
 
 
 def mail_receipt(ctx, ref, kind, label):
-    rows = ctx.db.execute("SELECT account,status,at FROM mail WHERE ref=? AND kind=? ORDER BY id", (ref, kind))
+    rows = ctx.db.execute("SELECT recipient,status,at FROM mail WHERE ref=? AND kind=? ORDER BY id", (ref, kind))
     return "".join(
         f'<p>{label}：{"已寄送" if row["status"] == "sent" else "寄送失敗"} · '
-        f'本機 Email：{esc(BUYER_EMAILS[row["account"]])} · {stamp(row["at"])}（臺灣）</p>' for row in rows
+        f'收件 Email：{esc(row["recipient"])} · {stamp(row["at"])}（臺灣）</p>' for row in rows
     )
 
 
 def release_destinations(ctx, release_id):
     rows = ctx.db.execute(
-        """SELECT wait_id,order_id IS NOT NULL AS public_order,COUNT(*) AS qty FROM released_units
-           WHERE release_id=? GROUP BY wait_id,public_order ORDER BY MIN(id)""", (release_id,),
+        """SELECT u.wait_id,u.order_id,o.account,COUNT(*) AS qty FROM released_units u
+           LEFT JOIN orders o ON o.id=u.order_id
+           WHERE u.release_id=? GROUP BY u.wait_id,u.order_id,o.account ORDER BY MIN(u.id)""", (release_id,),
     )
     items = []
     for row in rows:
         if row["wait_id"]:
             items.append(f'<p>遞補登記：{support_link(row["wait_id"])} · 承接 {row["qty"]} 張</p>')
+        elif row["order_id"]:
+            items.append(f'<p>公開購票承接 {row["qty"]} 張 · 下單帳號：{esc(row["account"])} · '
+                         f'訂單號：{support_link(row["order_id"])}</p>')
         else:
-            status = "公開購票承接" if row["public_order"] else "尚未再分配"
-            items.append(f'<p>{status} {row["qty"]} 張。</p>')
+            items.append(f'<p>尚未再分配 {row["qty"]} 張。</p>')
     return "".join(items) or "<p>此筆舊釋回未留存遞補連結。</p>"
 
 

@@ -19,7 +19,10 @@ def main():
     args = parser.parse_args()
     if min(args.capacity_a, args.capacity_b) < 0:
         parser.error("測試配額不可為負數")
-    app = Application(args.db, capacities=(args.capacity_a, args.capacity_b), cutoff=args.cutoff)
+    try:
+        app = Application(args.db, capacities=(args.capacity_a, args.capacity_b), cutoff=args.cutoff)
+    except ValueError as error:
+        parser.error(str(error))
     with make_server("127.0.0.1", args.port, app, server_class=LocalServer) as server:
         print(f"本機售票：http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

@@ -1,10 +1,29 @@
+import subprocess
+import sys
 from io import BytesIO
+from pathlib import Path
 from wsgiref.util import setup_testing_defaults
 
 from tests.journey import Journey
+from ticketing.web import Application
 
 
 class LocalDemoTest(Journey):
+    def test_cli_rejects_an_over_capacity_seed_without_committing_either_zone(self):
+        database = Path(self.temp.name) / "cli.db"
+        result = subprocess.run(
+            [sys.executable, "-m", "ticketing", "--db", str(database), "--port", "0",
+             "--capacity-a", "42", "--capacity-b", "240"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("B 區", result.stderr)
+        self.assertIn("場容", result.stderr)
+        self.app = Application(database, capacities=(1, 2), clock=lambda: self.now)
+        stock = self.get("/ops", "ops")
+        self.assertIn("A 區 · 可售配額 1 張", stock)
+        self.assertIn("B 區 · 可售配額 2 張", stock)
+
     def test_operator_advances_demo_clock(self):
         before = self.get("/ops", "ops")
         self.assertIn('action="/demo/clock"', before)

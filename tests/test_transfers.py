@@ -1,7 +1,5 @@
 import re
-from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from threading import Barrier
 
 from tests.journey import Journey
 from tests.test_orders import OrderForm, order_ids, visible_text
@@ -169,17 +167,10 @@ class TicketTransfers(Journey):
         self.assertIn('value="admit"', support)
         self.assertIn("記錄測試入場", self.check_result(support))
 
-        gate = Barrier(2, timeout=10)
-
-        def admit(_):
-            gate.wait()
-            return self.request("POST", "/ticket/check", "staff", code=code, operation="admit")
-
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            attempts = list(workers.map(admit, range(2)))
+        attempts = self.submit_together([("/ticket/check", "staff", dict(code=code, operation="admit"))] * 2)
         self.assertEqual(sorted(status for status, _, _ in attempts), [303, 409])
-        for status, headers, body in attempts:
-            result = self.check_result(self.get(headers["Location"], "staff")) if status == 303 else visible_text(body)
+        for status, location, body in attempts:
+            result = self.check_result(self.get(location, "staff")) if status == 303 else visible_text(body)
             self.assertIn("已入場", result)
         self.assertEqual(self.request("POST", "/ticket/transfer", "staff", ticket_id=ticket,
                                       recipient="bob", verified="yes")[0], 409)
@@ -202,16 +193,12 @@ class TicketTransfers(Journey):
         _, links = self.paid_pair()
         (ticket, link), _ = links.items()
         screenshot = self.code(link)
-        gate = Barrier(2, timeout=10)
-
-        def transfer(recipient):
-            gate.wait()
-            status, _, _ = self.request("POST", "/ticket/transfer", "staff", ticket_id=ticket,
-                                        recipient=recipient, verified="yes")
-            return status, recipient
-
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            (first, winner), (second, other) = sorted(workers.map(transfer, ("bob", "carol")))
+        recipients = ("bob", "carol")
+        attempts = self.submit_together([
+            ("/ticket/transfer", "staff", dict(ticket_id=ticket, recipient=actor, verified="yes"))
+            for actor in recipients
+        ])
+        (first, winner), (second, other) = sorted((reply[0], actor) for reply, actor in zip(attempts, recipients))
         self.assertEqual((first, second), (303, 409))
         self.assertFalse(ticket_links(self.get("/me", other)))
         new_code = self.code(ticket_links(self.get("/me", winner))[ticket], winner)

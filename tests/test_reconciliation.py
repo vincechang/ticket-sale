@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from tests.test_allocation import AllocationJourney
 from tests.test_orders import OrderForm, order_ids, visible_text
 from tests.test_transfers import ticket_links
-from tests.test_waitlist import registration_ids
+from tests.test_waitlist import inbox, registration_ids
 
 
 class Reconciliation(AllocationJourney):
@@ -22,7 +22,8 @@ class Reconciliation(AllocationJourney):
     def submit(self, page, actor, path, ref="", **values):
         forms = re.findall(rf'<form method="post" action="{re.escape(path)}">(.*?)</form>', page, re.S)
         fields, = (fields for fields in forms if not ref or f'value="{ref}"' in fields)
-        data = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', fields))
+        data = {name: unescape(value) for name, value in
+                re.findall(r'<input\b[^>]*name="([^"]+)"[^>]*\bvalue="([^"]*)"', fields)}
         data.update(values)
         return self.post(path, actor, **data)
 
@@ -58,6 +59,55 @@ class Reconciliation(AllocationJourney):
                 destination = self.follow_record(order, recipient)
                 self.assertIn("獲配通知：已寄送", self.record(destination, recipient))
 
+    def test_public_successors_are_linked_per_order_even_when_the_same_buyer_takes_both_units(self):
+        for next_buyer in ("dan", "bob"):
+            with self.subTest(next_buyer=next_buyer):
+                self.configure(capacities=(2, 0))
+                source = self.hold("carol", "A", 2)
+                self.cancel(source)
+                first = self.hold("bob", "A", 1)
+                self.assertIn("尚未再分配 1 張", self.lookup(source))
+                second = self.hold(next_buyer, "A", 1)
+                card = re.search(rf'<article id="{source}">(.*?)</article>', self.lookup(source), re.S)[1]
+                destinations = re.findall(r"<p>公開購票承接.*?</p>", card)
+                self.assertEqual(len(destinations), 2)
+                for order, buyer in ((first, "bob"), (second, next_buyer)):
+                    summary, = (row for row in destinations if order in row)
+                    self.assertIn("公開購票承接 1 張", visible_text(summary))
+                    self.assertIn(buyer, visible_text(summary))
+                    self.assertEqual(order_ids(self.follow_record(summary, order)), {order})
+
+    def test_idle_expiries_allocate_at_each_deadline_and_keep_the_release_chain(self):
+        for visit_at_first_deadline in (False, True):
+            with self.subTest(visit_at_first_deadline=visit_at_first_deadline):
+                self.now = self.start
+                self.configure(capacities=(2, 0))
+                first = self.hold("carol", "A", 1)
+                self.now += 60
+                second = self.hold("dan", "A", 1)
+                alice = self.register("alice", "A", 2)
+                bob = self.register("bob", "A", 1)
+                if visit_at_first_deadline:
+                    self.now = self.start + 600
+                    self.get("/")
+
+                self.now = self.start + 660
+                self.assert_zone("A", free=1, waiting=1, demand=2, offered=1)
+                self.assertIn("釋回時間：12/19 18:10:00", visible_text(self.lookup(first)))
+                self.assertIn("釋回時間：12/19 18:11:00", visible_text(self.lookup(second)))
+                record = self.record(self.follow_record(self.lookup(first), bob), bob)
+                for detail in ("獲配時間：12/19 18:10:00", "最後投遞：12/19 18:10:00", "付款期限：12/19 19:10:00"):
+                    self.assertIn(detail, record)
+                self.assertIn("狀態：候補中", self.record(self.lookup(alice), alice))
+
+                self.now = self.start + 71 * 60
+                expired = self.lookup(bob)
+                self.assertIn("釋回時間：12/19 19:10:00", self.record(expired, bob))
+                for source in (expired, self.lookup(second)):
+                    successor = self.record(self.follow_record(source, alice), alice)
+                    self.assertIn("獲配時間：12/19 19:10:00", successor)
+                    self.assertIn("獲配付款期限：12/19 20:00:00", successor)
+
     def test_local_mailbox_finds_only_its_registrations_before_checkout(self):
         self.configure(capacities=(0, 1))
         directory = visible_text(self.get("/support", "staff"))
@@ -79,6 +129,70 @@ class Reconciliation(AllocationJourney):
         self.assertNotIn(alice, match)
         for query in ("bob@another.test", "bob", address[0] + ".invalid"):
             self.assertFalse(registration_ids(self.lookup(query)), query)
+
+    def test_ticket_notice_uses_the_contact_at_payment_and_never_grants_order_or_ticket_access(self):
+        for address, mailbox in (("Bob@Example.Test", "bob"), ("group+show@family.test", None)):
+            with self.subTest(address=address):
+                self.configure()
+                order = self.hold("alice", "A", 1)
+                buyer = self.get("/me", "alice")
+                if mailbox:
+                    self.submit(buyer, "alice", "/pay", order, outcome="unknown")
+                self.submit(self.lookup(order), "staff", "/order/contact", order, email=address)
+                if mailbox:
+                    self.submit(self.lookup(order), "staff", "/pay/resolve", order, outcome="success")
+                else:
+                    self.submit(buyer, "alice", "/pay", order, outcome="success")
+                paid = self.get("/me", "alice")
+                ticket, = ticket_links(paid)
+                link = ticket_links(paid)[ticket]
+                self.assertIn("持票帳號：alice", self.get(link, "alice"))
+
+                for actor in ("alice", "bob", "carol", "dan"):
+                    page = self.get("/me", actor)
+                    self.assertEqual(inbox(page).count("電子票通知"), int(actor == mailbox), actor)
+                    if actor == mailbox:
+                        self.assertIn(order, inbox(page))
+                        self.assertIn(ticket, inbox(page))
+                        self.assertNotIn(f'href="/me#{order}"', inbox(page))
+                        self.assertNotIn(f'<article id="{order}">', page)
+                        self.assertFalse(ticket_links(page))
+                        self.assertEqual(self.request("GET", link, actor)[0], 404)
+
+                corrected = self.submit(self.lookup(order), "staff", "/order/contact", order, email="carol@example.test")
+                receipt = re.search(r"<p>電子票通知：([^<]+)</p>", corrected)[1]
+                self.assertIn(address, receipt)
+                self.assertNotIn("carol@example.test", receipt)
+                self.assertNotIn("電子票通知", inbox(self.get("/me", "carol")))
+
+    def test_exact_email_lookup_distinguishes_recipient_contact_buyer_and_transferred_holder(self):
+        notified = "concert+group@family.test"
+        current = "current@family.test"
+        fields = self.order_fields("alice", "A", 1)
+        pending = self.post("/order", "alice", **dict(fields, email=notified))
+        first, = order_ids(pending)
+        paid = self.submit(pending, "alice", "/pay", first, outcome="success")
+        ticket, = ticket_links(paid)
+        corrected = self.submit(self.lookup(first), "staff", "/order/contact", first, email=current)
+        self.submit(corrected, "staff", "/ticket/transfer", ticket, recipient="bob", verified="yes")
+
+        fields = self.order_fields("alice", "B", 1)
+        second, = order_ids(self.post("/order", "alice", **dict(fields, email="other@family.test"))) - {first}
+        paid = self.submit(self.get("/me", "alice"), "alice", "/pay", second, outcome="success")
+        second_ticket, = ticket_links(paid)
+        self.hold("carol", "A", 1)
+        for address, expected in ((notified.upper(), {first}), (current.upper(), {first}),
+                                  ("ALICE@example.test", {first, second}), ("bob@example.test", {first}),
+                                  ("other@family.test", {second}), ("family.test", set())):
+            with self.subTest(address=address):
+                result = self.lookup(address)
+                self.assertEqual(order_ids(result), expected)
+                for ref, own_ticket, unrelated in ((first, ticket, second_ticket), (second, second_ticket, ticket)):
+                    if ref in expected:
+                        card = re.search(rf'<article id="{ref}">(.*?)</article>', result, re.S)[1]
+                        self.assertIn(own_ticket, card)
+                        self.assertNotIn(unrelated, card)
+                        self.assertIn("下單帳號：alice", visible_text(card))
 
     def test_lookup_follows_mail_retries_pending_payment_and_only_the_linked_ticket(self):
         self.configure(capacities=(1, 1))
@@ -120,7 +234,8 @@ class Reconciliation(AllocationJourney):
         self.submit(record, "staff", "/pay/resolve", order, outcome="success")
         ticket, = ticket_links(self.get("/me", "bob")).keys() - {other_ticket}
 
-        for query in (order.lower(), contact.upper(), "bob@example.test", wait):
+        self.assertEqual(order_ids(self.lookup("bob@example.test")), {order, other_order})
+        for query in (order.lower(), contact.upper(), wait):
             page = self.lookup(query)
             self.assertEqual(registration_ids(page), {wait})
             self.assertEqual(order_ids(page), {order})
