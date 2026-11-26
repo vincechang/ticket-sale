@@ -1,6 +1,6 @@
 from tests.test_offer_checkout import CONTACT, OfferJourney
 from tests.test_orders import OrderForm, order_ids, visible_text
-from tests.test_waitlist import inbox, registration_forms, registration_ids
+from tests.test_waitlist import inbox, registration_ids
 
 
 class OfferRelease(OfferJourney):
@@ -148,9 +148,8 @@ class OfferRelease(OfferJourney):
                     self.post("/offer/relinquish", "staff", **self.relinquish_fields(support, original))
                 else:
                     self.now += 3600
-                entries = registration_forms(self.get("/", "alice"))
-                self.assertTrue(any('name="zone" value="A"' in entry for entry in entries))
-                history = self.post("/waitlist", "alice", zone="A", qty=1)
+                entry = self.form_fields(self.get("/", "alice"), "/waitlist", 'name="zone" value="A"')
+                history = self.post("/waitlist", "alice", **entry, qty=1)
                 new, = registration_ids(history) - {original}
                 self.assertIn("狀態：" + ending, self.record(history, original))
                 self.assertIn("狀態：候補中", self.record(history, new))

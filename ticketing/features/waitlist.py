@@ -68,13 +68,21 @@ def register(ctx):
 
 
 def register_demand(ctx):
-    if ctx.now >= ctx.cutoff:
-        raise Problem("售票已截止，候補登記已停止。")
     option = ctx.sale_option(ctx.data.get("zone"))
     zone, price, qty = option["zone"], option["price"], ctx.data.get("qty")
     if qty not in ("1", "2"):
         raise Problem("請選擇一或兩張。")
     qty = int(qty)
+    if not ctx.data.get("request_key"):
+        # Old forms identify only the demand; a fresh form carries a key to explicitly rejoin.
+        prior = ctx.db.execute(
+            "SELECT id FROM waitlist WHERE account=? AND zone=? AND price=? AND qty=? ORDER BY rowid DESC LIMIT 1",
+            (ctx.actor, zone, price, qty),
+        ).fetchone()
+        if prior:
+            return prior["id"]
+    if ctx.now >= ctx.cutoff:
+        raise Problem("售票已截止，候補登記已停止。")
     active = active_registration(ctx)
     if active and (active["zone"], active["price"], active["qty"]) == (zone, price, qty):
         return active["id"]
