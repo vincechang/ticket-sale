@@ -13,17 +13,22 @@ POSTER = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200"
  <text x="32" y="151" fill="white" font-size="39">展演廳首場</text>
 </svg>"""
 
-CONTACT_FIELDS = (
-    '<fieldset><legend>訂單聯絡資料</legend>'
-    '<label>姓名 <input name="name" autocomplete="name" required></label>'
-    '<label>Email <input name="email" type="email" autocomplete="email" required></label>'
-    '<label>手機 <input name="phone" type="tel" autocomplete="tel" required></label></fieldset>'
-)
-
 ORDER_STATUS = {
     "pending": "待付款", "confirming": "付款確認中", "paid": "已付款",
     "cancelled": "已取消", "expired": "已逾期",
 }
+
+
+def contact_fields(name="", email="", phone=""):
+    return (
+        '<fieldset><legend>訂單聯絡資料</legend>'
+        f'<label>姓名 <input name="name" value="{esc(name)}" autocomplete="name" required></label>'
+        f'<label>Email <input name="email" type="email" value="{esc(email)}" autocomplete="email" required></label>'
+        f'<label>手機 <input name="phone" type="tel" value="{esc(phone)}" autocomplete="tel" required></label></fieldset>'
+    )
+
+
+CONTACT_FIELDS = contact_fields()
 
 
 def contact_details(data):
