@@ -52,6 +52,27 @@ def settle(priority):
     return register
 
 
+def run_maintenance(ctx, *, not_before=None):
+    through = ctx.now
+    hooks = sorted(maintenance, key=lambda item: item[0])
+    while True:
+        deadline = ctx.db.execute("""
+            SELECT MIN(due) FROM (
+              SELECT MIN(deadline) AS due FROM orders WHERE status='pending'
+              UNION ALL
+              SELECT MIN(deadline) FROM waitlist WHERE status='offered' AND order_id IS NULL)
+        """).fetchone()[0]
+        due = through if deadline is None else deadline
+        if not_before is not None:
+            # A command can make an overdue hold releasable only now (verified nonpayment).
+            due = max(due, not_before)
+        ctx.now = min(due, through)
+        for _, hook in hooks:
+            hook(ctx)
+        if ctx.now == through:
+            return
+
+
 def esc(value):
     return html.escape(str(value), quote=True)
 
@@ -202,9 +223,7 @@ class Application:
             db.execute("BEGIN IMMEDIATE")
             cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
             ctx = Context(db, actor, data, int(self.clock()) + cfg["offset"], cfg["cutoff"])
-            hooks = [fn for _, fn in sorted(maintenance, key=lambda item: item[0])]
-            for fn in hooks:
-                fn(ctx)
+            run_maintenance(ctx)
             db.execute("SAVEPOINT request")
             try:
                 if method == "POST":
@@ -218,10 +237,10 @@ class Application:
                         location = commands[path](ctx) or "/me"
                     else:
                         raise Problem("找不到此操作。", 404)
+                    command_at = ctx.now
                     cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
                     ctx.now, ctx.cutoff = int(self.clock()) + cfg["offset"], cfg["cutoff"]
-                    for fn in hooks:
-                        fn(ctx)
+                    run_maintenance(ctx, not_before=command_at)
                     headers.append(("Location", location))
                     body, status = "", 303
                 elif path in PAGES:

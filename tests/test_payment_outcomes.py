@@ -203,6 +203,7 @@ class PaymentOutcomes(Journey):
                     self.assertIn("剩餘購買額度：2 張", event)
                     recorded = self.support_order_text(order_id)
                     self.assertEqual(recorded.count("A 區釋回 1 張"), 1)
+                    self.assertIn("釋回時間：12/19 18:10:01", recorded)
                     self.assertIn("操作者：system", recorded)
 
     def test_stale_support_result_cannot_release_a_later_unconfirmed_attempt_on_the_same_order(self):

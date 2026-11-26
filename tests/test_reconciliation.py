@@ -58,6 +58,37 @@ class Reconciliation(AllocationJourney):
                 destination = self.follow_record(order, recipient)
                 self.assertIn("獲配通知：已寄送", self.record(destination, recipient))
 
+    def test_idle_expiries_allocate_at_each_deadline_and_keep_the_release_chain(self):
+        for visit_at_first_deadline in (False, True):
+            with self.subTest(visit_at_first_deadline=visit_at_first_deadline):
+                self.now = self.start
+                self.configure(capacities=(2, 0))
+                first = self.hold("carol", "A", 1)
+                self.now += 60
+                second = self.hold("dan", "A", 1)
+                alice = self.register("alice", "A", 2)
+                bob = self.register("bob", "A", 1)
+                if visit_at_first_deadline:
+                    self.now = self.start + 600
+                    self.get("/")
+
+                self.now = self.start + 660
+                self.assert_zone("A", free=1, waiting=1, demand=2, offered=1)
+                self.assertIn("釋回時間：12/19 18:10:00", visible_text(self.lookup(first)))
+                self.assertIn("釋回時間：12/19 18:11:00", visible_text(self.lookup(second)))
+                record = self.record(self.follow_record(self.lookup(first), bob), bob)
+                for detail in ("獲配時間：12/19 18:10:00", "最後投遞：12/19 18:10:00", "付款期限：12/19 19:10:00"):
+                    self.assertIn(detail, record)
+                self.assertIn("狀態：候補中", self.record(self.lookup(alice), alice))
+
+                self.now = self.start + 71 * 60
+                expired = self.lookup(bob)
+                self.assertIn("釋回時間：12/19 19:10:00", self.record(expired, bob))
+                for source in (expired, self.lookup(second)):
+                    successor = self.record(self.follow_record(source, alice), alice)
+                    self.assertIn("獲配時間：12/19 19:10:00", successor)
+                    self.assertIn("獲配付款期限：12/19 20:00:00", successor)
+
     def test_local_mailbox_finds_only_its_registrations_before_checkout(self):
         self.configure(capacities=(0, 1))
         directory = visible_text(self.get("/support", "staff"))
