@@ -1,6 +1,6 @@
 # 12 月 19 日展演廳售票與候補
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement（問題陳述）
 
@@ -117,3 +117,7 @@ Status: ready-for-agent
 - [ADR-0003：依登記時間找能整筆滿足的候補](../../docs/adr/0003-allocate-whole-waitlist-requests.md)
 - [ADR-0004：付款結果未明時保留名額](../../docs/adr/0004-hold-capacity-while-payment-is-unconfirmed.md)
 - [ADR-0005：候補獲配後首次確認結帳才成立訂單](../../docs/adr/0005-create-waitlist-order-at-checkout.md)
+
+## Comments
+
+已在 `integration/ticketing` 結案。[12 張工作單](issues/)的 42 條驗收條件均已確認。以規格基準 `9a97ae5` 完成標準與規格雙軸審查；修正後的整合提交 `9c30b73` 通過 85 個測試、本機 HTTP 演練及舊資料庫重啟驗證。上列待外部定稿事項仍保留原狀，不作為正式售票設定。操作方式見[本機演練說明](../../README.md)。
