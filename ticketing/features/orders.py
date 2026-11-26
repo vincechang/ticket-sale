@@ -3,6 +3,7 @@ import secrets
 
 from ticketing.features.payment_review import refund_request_panel
 from ticketing.features.payments import order_payment
+from ticketing.features.reconciliation import claim_released_units
 from ticketing.web import Problem, command, esc, form, reference, stamp, view
 
 
@@ -49,7 +50,7 @@ def event(ctx):
     has_other_price = False
     for option in ctx.sale_options():
         code, price = option["zone"], option["price"]
-        available = ctx.free(code, price) if selling else 0
+        available = ctx.public_free(code, price)
         batch = "" if option["choice"] == code else "另批核定"
         availability = f"可購 {available} 張"
         if not selling:
@@ -109,6 +110,7 @@ def create_order(ctx):
     if qty > ctx.remaining(ctx.actor):
         raise Problem("超過下單帳號本場的剩餘購買額度。", 409)
     order_id = create_pending_order(ctx, zone, qty, price, min(ctx.now + 600, ctx.cutoff), key)
+    claim_released_units(ctx, zone, price, qty, order_id=order_id)
     return f"/me#{order_id}"
 
 

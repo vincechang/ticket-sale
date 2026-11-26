@@ -1,5 +1,6 @@
 import re
 
+from ticketing.features.reconciliation import zone_counts
 from ticketing.web import Problem, command, esc, extra_schema, form, reference, stamp, view
 
 
@@ -82,12 +83,13 @@ def zone_availability(ctx):
     items = []
     for zone in ctx.db.execute("SELECT code,quota,reserved FROM zones ORDER BY code"):
         code = zone["code"]
-        available = ctx.free(code) if ctx.now < ctx.cutoff else 0
+        available = ctx.public_free(code)
+        counts = zone_counts(ctx, code) if ctx.role == "ops" else ""
         items.append(f"<li>{esc(code)} 區 · 可售配額 {zone['quota']} 張 · 公開可購 {available} 張 · "
-                     f"保留量 {zone['reserved']} 張 · 場容 {VENUE_CAPACITY[code]} 人</li>")
+                     f"保留量 {zone['reserved']} 張 · 場容 {VENUE_CAPACITY[code]} 人{counts}</li>")
     for option in ctx.sale_options():
         code, price = option["zone"], option["price"]
-        available = ctx.free(code, price) if ctx.now < ctx.cutoff else 0
+        available = ctx.public_free(code, price)
         items.append(f"<li>{esc(code)} 區 · 含費單價 NT${price:,} · 配額 {option['quota']} 張 · 公開可購 {available} 張</li>")
     return f"<section><h2>票區名額</h2><ul>{''.join(items)}</ul></section>"
 

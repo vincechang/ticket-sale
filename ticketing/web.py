@@ -19,6 +19,7 @@ IDENTITIES = {
     "carol": ("買家丙", "buyer"), "dan": ("買家丁", "buyer"),
     "staff": ("客服", "support"), "ops": ("營運", "ops"),
 }
+BUYER_EMAILS = {actor: f"{actor}@example.test" for actor, (_, role) in IDENTITIES.items() if role == "buyer"}
 PAGES = {"/": "活動", "/me": "個人頁", "/support": "客服", "/ops": "營運"}
 views = defaultdict(list)
 commands = {}
@@ -105,6 +106,9 @@ class Context:
         if quota is None:
             raise Problem("沒有這個票區與價格選項。")
         return quota - self._occupied("zone", zone, price)
+
+    def public_free(self, zone, price=None):
+        return self.free(zone, price) if self.now < self.cutoff else 0
 
     def remaining(self, account):
         return 2 - self._occupied("account", account)
@@ -276,4 +280,5 @@ def inbox(ctx):
         elif row["kind"] == "offer":
             body += " " + offer_link(row["ref"])
         messages.append(f'<p>{ref}：{body}</p>')
-    return "<section><h2>本機信箱</h2>" + "".join(messages) + "</section>"
+    return ("<section><h2>本機信箱</h2>" + "".join(messages)
+            + f'<p>本機 Email：{esc(BUYER_EMAILS[ctx.actor])}（客服可用此地址查詢候補）</p></section>')

@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from ticketing.features.orders import CONTACT_FIELDS, create_pending_order
 from ticketing.web import Problem, command, esc, extra_schema, form, settle, stamp, view
 
@@ -99,4 +101,4 @@ def resend_notice(ctx):
         ctx.db.execute("UPDATE mail SET status=?,at=? WHERE id=?", (status, ctx.now, notice["mail_id"]))
         detail = "重送失敗" if status == "failed" else "已重送原獲配通知"
         ctx.audit("offer_mail_resend", notice["id"], notice["zone"], notice["qty"], detail)
-    return f'/support#{notice["id"]}'
+    return "/support?" + urlencode({"q": notice["id"]}) + "#" + notice["id"]

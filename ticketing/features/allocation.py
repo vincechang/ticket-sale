@@ -1,3 +1,4 @@
+from ticketing.features.reconciliation import claim_released_units
 from ticketing.web import settle
 
 
@@ -18,3 +19,4 @@ def allocate_waitlist(ctx):
             (min(ctx.now + 3600, ctx.cutoff), entry["id"]),
         )
         ctx.audit("offer", entry["id"], entry["zone"], entry["qty"], actor="system")
+        claim_released_units(ctx, entry["zone"], entry["price"], entry["qty"], wait_id=entry["id"])
