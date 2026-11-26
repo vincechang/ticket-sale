@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 from tests.journey import Journey
 from tests.test_orders import OrderForm, order_ids, visible_text
 from tests.test_waitlist import registration_forms
+from ticketing.web import Application
 
 
 class NewPublicCapacity(Journey):
@@ -52,6 +53,21 @@ class NewPublicCapacity(Journey):
             self.assertIn(detail, visible_text(support))
         missing = self.get("/support?capacity_ref=missing", "staff")
         self.assertNotIn(fields["request_key"], missing)
+
+    def test_first_seed_checks_sale_quota_plus_actual_reserves_and_reopen_keeps_existing_stock(self):
+        for zone, quotas in (("A", (160, 0)), ("B", (0, 240))):
+            with self.subTest(zone=zone):
+                with self.assertRaisesRegex(ValueError, zone + " 區.*場容"):
+                    self.configure(capacities=quotas, reserves=(1, 1))
+
+        self.configure(capacities=(160, 238), reserves=(0, 2))
+        # Initial options apply only to a new zone, including when reopening at the venue limit.
+        self.app = Application(self.app.database, capacities=(160, 240), clock=lambda: self.now)
+        stock = visible_text(self.get("/ops", "ops"))
+        self.assertIn("A 區 · 可售配額 160 張 · 公開可購 160 張 · 保留量 0 張", stock)
+        self.assertIn("B 區 · 可售配額 238 張 · 公開可購 238 張 · 保留量 2 張", stock)
+        receipt = self.post("/ops/capacity", "ops", **self.adjustment("reserve", "B", 2, 1200))
+        self.assertIn("B 區 · 可售配額 240 張 · 公開可購 240 張 · 保留量 0 張", visible_text(receipt))
 
     def test_reserve_conversion_and_original_order_release_feed_one_whole_request_at_a_time(self):
         self.configure(capacities=(1, 0), reserves=(1, 1))

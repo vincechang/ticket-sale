@@ -20,6 +20,7 @@ IDENTITIES = {
     "staff": ("客服", "support"), "ops": ("營運", "ops"),
 }
 BUYER_EMAILS = {actor: f"{actor}@example.test" for actor, (_, role) in IDENTITIES.items() if role == "buyer"}
+VENUE_CAPACITY = {"A": 160, "B": 240}
 PAGES = {"/": "活動", "/me": "個人頁", "/support": "客服", "/ops": "營運"}
 views = defaultdict(list)
 commands = {}
@@ -184,7 +185,14 @@ class Application:
             db.execute("INSERT OR IGNORE INTO config(singleton,cutoff) VALUES(1,?)",
                        (int(clock()) + 86400 if cutoff is None else cutoff,))
             for i, (zone, price) in enumerate((("A", 1800), ("B", 1200))):
-                db.execute("INSERT OR IGNORE INTO zones VALUES(?,?,?,?)", (zone, price, capacities[i], reserves[i]))
+                if db.execute("SELECT 1 FROM zones WHERE code=?", (zone,)).fetchone():
+                    continue
+                quota, reserved = capacities[i], reserves[i]
+                if any(type(count) is not int or count < 0 for count in (quota, reserved)):
+                    raise ValueError(f"{zone} 區的可售配額與保留量必須是非負整數。")
+                if quota + reserved > VENUE_CAPACITY[zone]:
+                    raise ValueError(f"{zone} 區的可售配額與保留量合計超過場容 {VENUE_CAPACITY[zone]} 人。")
+                db.execute("INSERT INTO zones VALUES(?,?,?,?)", (zone, price, quota, reserved))
             db.commit()
         finally:
             db.close()

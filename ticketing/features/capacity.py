@@ -1,10 +1,9 @@
 import re
 
 from ticketing.features.reconciliation import zone_counts
-from ticketing.web import Problem, command, esc, extra_schema, form, reference, stamp, view
+from ticketing.web import VENUE_CAPACITY, Problem, command, esc, extra_schema, form, reference, stamp, view
 
 
-VENUE_CAPACITY = {"A": 160, "B": 240}
 SOURCES = {"increase": "主辦增加配額", "reserve": "保留量轉公售"}
 
 extra_schema.append("""
@@ -69,7 +68,7 @@ def approve_capacity(ctx):
     from_reserve = qty if source == "reserve" else 0
     if from_reserve > stock["reserved"]:
         raise Problem("本區實際保留量不足。", 409)
-    if source == "increase" and stock["quota"] + stock["reserved"] + qty > VENUE_CAPACITY[zone]:
+    if stock["quota"] + stock["reserved"] + qty - from_reserve > VENUE_CAPACITY[zone]:
         raise Problem("核定張數超過本區場容。", 409)
     ctx.db.execute("UPDATE zones SET quota=quota+?, reserved=reserved-? WHERE code=?", (qty, from_reserve, zone))
     audit_id = ctx.audit(kind, key, zone, qty, SOURCES[source])
