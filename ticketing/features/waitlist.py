@@ -78,6 +78,11 @@ def history(ctx, title, account=None):
     )
     cards = []
     for row in rows:
+        waiting = ""
+        if row["status"] == "waiting" and ctx.now < ctx.cutoff:
+            waiting = (f"<p>本場剩餘購買額度：{ctx.remaining(row['account'])} 張。"
+                       "額度或同區同價的名額不足時，保留原登記時間與需求張數，不拆配。"
+                       "額度恢復或有名額時，會依原順序整筆比對，無須重新登記。</p>")
         offer = ""
         if row["offered_at"] is not None:
             offer = (f"<p>獲配時間：{stamp(row['offered_at'])}（臺灣） · "
@@ -88,7 +93,7 @@ def history(ctx, title, account=None):
         cards.append(
             f"<article><h3>候補登記編號：{esc(row['id'])}</h3><p>帳號：{esc(row['account'])} · "
             f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
-            f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p>{offer}</article>"
+            f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p>{waiting}{offer}</article>"
         )
     return f"<section><h2>{title}</h2>{''.join(cards)}</section>"
 
