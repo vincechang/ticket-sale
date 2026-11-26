@@ -1,0 +1,81 @@
+import secrets
+
+from ticketing.web import Problem, command, esc, extra_schema, form, reference, view
+
+
+extra_schema.append("""
+CREATE TABLE IF NOT EXISTS tickets(
+ id TEXT PRIMARY KEY NOT NULL, order_id TEXT NOT NULL REFERENCES orders(id),
+ holder TEXT NOT NULL, code TEXT NOT NULL UNIQUE);
+CREATE INDEX IF NOT EXISTS tickets_order ON tickets(order_id);
+""")
+
+
+def payable(ctx, order):
+    return order["status"] == "pending" and ctx.now < order["deadline"]
+
+
+def settle_paid(ctx, order_id):
+    """Settle an authorized success once, including late confirmation, in the request transaction."""
+    order = ctx.db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not order:
+        raise Problem("找不到這筆訂單。", 404)
+    if order["status"] == "paid":
+        return
+    if order["status"] != "confirming" and not payable(ctx, order):
+        raise Problem("這筆訂單已無法付款。", 409)
+
+    ctx.db.execute("UPDATE orders SET status='paid' WHERE id=?", (order_id,))
+    ticket_ids = [reference("T") for _ in range(order["qty"])]
+    for ticket_id in ticket_ids:
+        ctx.db.execute("INSERT INTO tickets(id,order_id,holder,code) VALUES(?,?,?,?)",
+                       (ticket_id, order_id, order["account"], secrets.token_urlsafe(18)))
+    ctx.mail(order["account"], "ticket", order_id,
+             f'電子票通知：{order["zone"]} 區 · {order["qty"]} 張 · 票號：{"、".join(ticket_ids)}。'
+             '請點選訂單號，從原單分別開啟入場碼。')
+    ctx.audit("paid", order_id, order["zone"], order["qty"])
+
+
+@command("/pay")
+def pay(ctx):
+    ctx.require("buyer")
+    order_id = ctx.data.get("order_id", "")
+    order = ctx.db.execute("SELECT status FROM orders WHERE id=? AND account=?", (order_id, ctx.actor)).fetchone()
+    if not order:
+        raise Problem("找不到這筆訂單。", 404)
+    if order["status"] == "confirming":
+        raise Problem("付款確認中，請勿重複付款。", 409)
+    if ctx.data.get("outcome") != "success":
+        raise Problem("請選擇有效的模擬付款結果。")
+    settle_paid(ctx, order_id)
+    return f"/me#{order_id}"
+
+
+def order_payment(ctx, order):
+    if payable(ctx, order):
+        return form("/pay", "", "模擬付款成功", order_id=order["id"], outcome="success")
+    if order["status"] != "paid":
+        return ""
+    tickets = ctx.db.execute("SELECT id FROM tickets WHERE order_id=? AND holder=? ORDER BY rowid",
+                             (order["id"], ctx.actor))
+    return "<ul>" + "".join(
+        f'<li><a href="/me?ticket={esc(ticket["id"])}#ticket">開啟電子票 {esc(ticket["id"])}</a></li>'
+        for ticket in tickets
+    ) + "</ul>"
+
+
+@view("/me")
+def ticket_face(ctx):
+    ticket_id = ctx.data.get("ticket")
+    if not ticket_id:
+        return ""
+    ticket = ctx.db.execute(
+        """SELECT t.id,t.code,o.zone,o.price FROM tickets t JOIN orders o ON t.order_id=o.id
+           WHERE t.id=? AND t.holder=?""", (ticket_id, ctx.actor),
+    ).fetchone()
+    if not ticket:
+        raise Problem("找不到這張電子票。", 404)
+    return ('<section id="ticket"><h2>電子票</h2><p>活動：12 月 19 日展演廳首場</p>'
+            f'<p>{esc(ticket["zone"])} 區 · 含費單價 NT${ticket["price"]:,}</p>'
+            f'<p>票號：{esc(ticket["id"])} · 持票帳號：{esc(ctx.actor)}</p>'
+            f'<p>入場碼：<code>{esc(ticket["code"])}</code></p></section>')
