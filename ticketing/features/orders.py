@@ -99,27 +99,36 @@ def create_order(ctx):
         raise Problem("這個票區的可購張數不足，請重新查看活動頁。", 409)
     if qty > ctx.remaining(ctx.actor):
         raise Problem("超過下單帳號本場的剩餘購買額度。", 409)
-    name, email, phone = contact_details(ctx.data)
     listing = ctx.db.execute("SELECT price FROM zones WHERE code=?", (zone,)).fetchone()
+    order_id = create_pending_order(ctx, zone, qty, listing["price"], min(ctx.now + 600, ctx.cutoff), key)
+    return f"/me#{order_id}"
+
+
+def create_pending_order(ctx, zone, qty, price, deadline, request_key):
+    name, email, phone = contact_details(ctx.data)
     order_id = reference("O")
     ctx.db.execute(
         """INSERT INTO orders(id,account,zone,qty,price,name,email,phone,status,created,deadline,request_key)
            VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?)""",
-        (order_id, ctx.actor, zone, qty, listing["price"], name, email, phone,
-         ctx.now, min(ctx.now + 600, ctx.cutoff), key),
+        (order_id, ctx.actor, zone, qty, price, name, email, phone, ctx.now, deadline, request_key),
     )
     ctx.audit("order", order_id, zone, qty)
-    return f"/me#{order_id}"
+    return order_id
 
 
 @view("/me")
 def my_orders(ctx):
-    orders = ctx.db.execute("SELECT * FROM orders WHERE account=? ORDER BY created DESC, rowid DESC", (ctx.actor,))
+    orders = ctx.db.execute(
+        """SELECT o.*, w.id AS selected_offer FROM orders o
+           LEFT JOIN waitlist w ON w.id=? AND w.order_id=o.id
+           WHERE o.account=? ORDER BY o.created DESC,o.rowid DESC""", (ctx.data.get("offer"), ctx.actor),
+    )
     cards = []
     for order in orders:
         order_id = esc(order["id"])
+        anchor = ' id="offer"' if order["selected_offer"] else ""
         cards.append(
-            f'<article id="{order_id}"><h3>訂單號 {order_id}</h3>'
+            f'<article id="{order_id}"><h3{anchor}>訂單號 {order_id}</h3>'
             f'<p>{esc(order["zone"])} 區 · {order["qty"]} 張 · {ORDER_STATUS[order["status"]]}</p>'
             f'<p>含費單價 NT${order["price"]:,} · 合計 NT${order["price"] * order["qty"]:,}</p>'
             f'<p>付款期限：{stamp(order["deadline"])}（臺灣）</p>'

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import features
 
@@ -66,6 +66,11 @@ def reference(prefix):
 def form(path, fields, label, **hidden):
     inputs = "".join(f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">' for k, v in hidden.items())
     return f'<form method="post" action="{esc(path)}">{inputs}{fields}<button>{esc(label)}</button></form>'
+
+
+def offer_link(wait_id):
+    url = "/me?" + urlencode({"offer": wait_id}) + "#offer"
+    return f'<a href="{esc(url)}">開啟專屬獲配入口</a>'
 
 
 class Problem(Exception):
@@ -252,7 +257,10 @@ def inbox(ctx):
     messages = []
     for row in rows:
         ref = esc(row["ref"])
+        body = esc(row["body"])
         if row["kind"] == "ticket":
             ref = f'<a href="/me#{ref}">{ref}</a>'
-        messages.append(f'<p>{ref}：{esc(row["body"])}</p>')
+        elif row["kind"] == "offer":
+            body += " " + offer_link(row["ref"])
+        messages.append(f'<p>{ref}：{body}</p>')
     return "<section><h2>本機信箱</h2>" + "".join(messages) + "</section>"
