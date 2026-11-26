@@ -126,6 +126,20 @@ class PaymentOutcomes(Journey):
                 self.assertIn(f"釋回時間：12/19 {time}", record)
                 self.assertIn("操作者：system", record)
 
+    def test_expiry_offers_the_last_ticket_before_accepting_another_public_checkout(self):
+        self.configure(capacities=(1, 1))
+        public_form = OrderForm(self.get("/", "carol")).fields
+        public_form.update(zone="A", qty=1, name="丙", email="carol@example.test", phone="0912345678")
+        order_id, _ = self.hold()
+        waiting = self.post("/waitlist", "bob", zone="A", qty=1)
+        self.assertIn("狀態：候補中", visible_text(waiting))
+
+        self.now += 600
+        self.assertEqual(self.request("POST", "/order", "carol", **public_form)[0], 409)
+        self.assertIn("需求 1 張 · 狀態：已獲配", visible_text(self.get("/me", "bob")))
+        self.assertIn("A 區 · 含費單價 NT$1,800 · 可購 0 張", visible_text(self.get("/")))
+        self.assertEqual(self.support_order_text(order_id).count("A 區釋回 1 張"), 1)
+
     def test_support_can_confirm_a_late_success_and_the_buyer_finds_the_original_ticket_once(self):
         order_id, page = self.hold()
         self.now += 8 * 60
