@@ -13,7 +13,7 @@ from tests.test_waitlist import inbox, registration_forms, registration_ids
 CONTACT = {"name": "購票人", "email": "buyer@example.test", "phone": "0912345678"}
 
 
-class OfferCheckout(Journey):
+class OfferJourney(Journey):
     def hold(self, zone="A", qty=1):
         fields = OrderForm(self.get("/", "carol")).fields
         self.assertTrue(fields.get("request_key"))
@@ -55,6 +55,8 @@ class OfferCheckout(Journey):
         self.assertIn('method="post"', matches[0])
         return dict(re.findall(r'<input\b[^>]*name="([^"]+)"(?: value="([^"]*)")?[^>]*>', matches[0]))
 
+
+class OfferCheckout(OfferJourney):
     def test_inbox_and_personal_registration_open_the_owners_unconfirmed_offer(self):
         self.configure(capacities=(1, 1))
         original = self.hold()

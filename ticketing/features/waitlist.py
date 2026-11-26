@@ -1,3 +1,4 @@
+from ticketing.features.offer_release import can_relinquish
 from ticketing.features.offers import can_open_offer
 from ticketing.web import Problem, command, esc, form, offer_link, reference, stamp, view
 
@@ -73,8 +74,10 @@ def register(ctx):
 
 def history(ctx, title, account=None):
     rows = ctx.db.execute(
-        """SELECT w.*, a.at AS offered_at, a.actor AS offered_by, m.status AS delivery, m.at AS attempted
+        """SELECT w.*, a.at AS offered_at, a.actor AS offered_by, m.status AS delivery, m.at AS attempted,
+                  r.at AS released_at,r.actor AS released_by,r.zone AS released_zone,r.qty AS released_qty,r.detail
            FROM waitlist w LEFT JOIN audit a ON a.ref=w.id AND a.kind='offer'
+           LEFT JOIN audit r ON r.ref=w.id AND r.kind IN ('withdraw','expire')
            LEFT JOIN mail m ON m.kind='offer' AND m.ref=w.id
            WHERE ? IS NULL OR w.account=? ORDER BY w.created DESC, w.rowid DESC""", (account, account),
     )
@@ -94,6 +97,14 @@ def history(ctx, title, account=None):
                       "獲配僅提供專屬付款機會，不能憑此入場。</p>")
         if ctx.role == "buyer" and can_open_offer(row, ctx.now):
             offer += offer_link(row["id"])
+        if can_relinquish(row, ctx.now):
+            if ctx.role == "support":
+                offer += form("/offer/relinquish", "", "依本人要求放棄獲配", wait_id=row["id"])
+            else:
+                offer += "<p>如要放棄獲配，請在確認結帳前聯絡客服。</p>"
+        if ctx.role == "support" and row["released_at"] is not None:
+            offer += (f'<p>釋回時間：{stamp(row["released_at"])}（臺灣） · 操作者：{esc(row["released_by"])} · '
+                      f'{esc(row["released_zone"])} 區釋回 {esc(row["released_qty"])} 張 · 來源：{esc(row["detail"])}</p>')
         if ctx.role == "support" and row["delivery"]:
             failed = row["delivery"] == "failed"
             status = "寄送失敗（本機信箱暫時無法接收）" if failed else "已寄送"
