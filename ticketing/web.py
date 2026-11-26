@@ -91,9 +91,19 @@ def form(path, fields, label, **hidden):
     return f'<form method="post" action="{esc(path)}">{inputs}{fields}<button>{esc(label)}</button></form>'
 
 
-def offer_link(wait_id, label="開啟專屬獲配入口"):
-    url = "/me?" + urlencode({"offer": wait_id}) + "#offer"
-    return f'<a href="{esc(url)}">{esc(label)}</a>'
+def awaiting_checkout(offer, now):
+    return offer["order_id"] is None and offer["status"] == "offered" and now < offer["deadline"]
+
+
+def offer_link(offer, now):
+    if offer["order_id"]:
+        label = "查看原獲配訂單"
+    elif awaiting_checkout(offer, now):
+        label = "開啟專屬獲配入口"
+    else:
+        return ""
+    url = "/me?" + urlencode({"offer": offer["id"]}) + "#offer"
+    return f'<a href="{esc(url)}">{label}</a>'
 
 
 class Problem(Exception):
@@ -303,8 +313,12 @@ def layout(ctx, title, body):
 
 @view("/me")
 def inbox(ctx):
-    rows = ctx.db.execute("SELECT * FROM mail WHERE recipient=? COLLATE NOCASE AND status='sent' ORDER BY id DESC",
-                          (BUYER_EMAILS[ctx.actor],))
+    rows = ctx.db.execute(
+        """SELECT m.ref,m.body,m.kind,m.account,w.id,w.order_id,w.status,w.deadline
+           FROM mail m LEFT JOIN waitlist w ON m.kind='offer' AND w.id=m.ref AND w.account=?
+           WHERE m.recipient=? COLLATE NOCASE AND m.status='sent' ORDER BY m.id DESC""",
+        (ctx.actor, BUYER_EMAILS[ctx.actor]),
+    )
     messages = []
     for row in rows:
         ref = esc(row["ref"])
@@ -312,7 +326,9 @@ def inbox(ctx):
         if row["kind"] == "ticket" and row["account"] == ctx.actor:
             ref = f'<a href="/me#{ref}">{ref}</a>'
         elif row["kind"] == "offer":
-            body += " " + offer_link(row["ref"])
+            link = offer_link(row, ctx.now)
+            if link:
+                body += " " + link
         messages.append(f'<p>{ref}：{body}</p>')
     return ("<section><h2>本機信箱</h2>" + "".join(messages)
             + f'<p>本機 Email：{esc(BUYER_EMAILS[ctx.actor])}（客服可用此地址查詢候補）</p></section>')

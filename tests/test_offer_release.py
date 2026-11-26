@@ -17,6 +17,33 @@ class OfferRelease(OfferJourney):
     def checkout_fields(self, actor, link):
         return {**self.form_fields(self.get(link, actor), "/offer/checkout"), **CONTACT}
 
+    def test_reassigned_offer_stays_in_the_inbox_as_a_receipt_without_a_checkout_link(self):
+        for ending in ("withdrawn", "expired"):
+            with self.subTest(ending=ending):
+                self.now = self.start
+                self.configure(capacities=(1, 0))
+                alice, bob, support = self.offer_to_alice_ahead_of_bob()
+                original = inbox(self.get("/me", "alice"))
+                old_link = self.offer_link(original, alice)
+                self.assertIn("開啟專屬獲配入口", original)
+                if ending == "withdrawn":
+                    self.post("/offer/relinquish", "staff", **self.relinquish_fields(support, alice))
+                else:
+                    self.now += 3600
+
+                receipt = inbox(self.get("/me", "alice"))
+                self.assertIn(f"{alice}：候補獲配通知", receipt)
+                self.assertIn("付款期限：12/19 19:00:00", receipt)
+                self.assertNotIn("<a ", receipt)
+                self.assertEqual(self.request("GET", old_link, "alice")[0], 409)
+                successor = inbox(self.get("/me", "bob"))
+                self.assertIn("開啟專屬獲配入口", successor)
+                live_link = self.offer_link(successor, bob)
+                self.assertEqual(self.request("GET", live_link, "alice")[0], 404)
+                fields = self.checkout_fields("bob", live_link)
+                self.assertEqual(fields["wait_id"], bob)
+                self.assertEqual(len(order_ids(self.post("/offer/checkout", "bob", **fields))), 1)
+
     def test_replaying_a_registration_form_after_checkout_or_withdrawal_keeps_the_original_entry(self):
         def registration(zone):
             return dict(self.form_fields(self.get("/", "alice"), "/waitlist", f'value="{zone}"'), qty=1)

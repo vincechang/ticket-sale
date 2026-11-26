@@ -1,7 +1,7 @@
 from urllib.parse import urlencode
 
 from ticketing.features.orders import CONTACT_FIELDS, create_pending_order
-from ticketing.web import Problem, command, esc, extra_schema, form, settle, stamp, view
+from ticketing.web import Problem, awaiting_checkout, command, esc, extra_schema, form, settle, stamp, view
 
 
 extra_schema.append("""
@@ -45,10 +45,6 @@ def notify_offers(ctx):
                  f'付款期限：{stamp(offer["deadline"])}（臺灣）。僅供本人確認結帳，不能憑此入場。', status)
         if status == "failed":
             ctx.audit("offer_mail_failed", offer["id"], offer["zone"], offer["qty"], "本機信箱暫時無法接收", actor="system")
-
-
-def awaiting_checkout(offer, now):
-    return offer["order_id"] is None and offer["status"] == "offered" and now < offer["deadline"]
 
 
 def can_resend_offer(offer, now):
