@@ -2,7 +2,6 @@ from ticketing.features.offers import can_open_offer
 from ticketing.web import Problem, command, esc, form, offer_link, reference, stamp, view
 
 
-PUBLIC_ZONES = ("A", "B")
 STATUS = {
     "waiting": "候補中", "offered": "已獲配", "ordered": "已確認結帳",
     "withdrawn": "已放棄獲配", "expired": "獲配已逾期", "replaced": "已更換需求",
@@ -19,11 +18,12 @@ def active_registration(ctx):
 def registration_entries(ctx):
     if ctx.now >= ctx.cutoff:
         return "<p>售票已截止，候補登記已停止。</p>"
-    sold_out = [zone for zone in PUBLIC_ZONES if ctx.free(zone) == 0]
+    sold_out = [option for option in ctx.sale_options() if ctx.free(option["zone"], option["price"]) == 0]
     if not sold_out:
         return ""
     if ctx.role != "buyer":
-        return f"<p>{'、'.join(sold_out)} 區已售罄；切換至買家身分即可登記候補。</p>"
+        labels = "、".join(f"{esc(item['zone'])} 區 NT${item['price']:,}" for item in sold_out)
+        return f"<p>{labels} 已售罄；切換至買家身分即可登記候補。</p>"
     active = active_registration(ctx)
     if active and active["status"] == "offered":
         return '<p>已有候補獲配，請至<a href="/me">個人頁</a>查看。</p>'
@@ -32,12 +32,13 @@ def registration_entries(ctx):
         return "<p>本場剩餘購買額度：0 張，無法登記新的候補需求。</p>"
     options = "".join(f'<option value="{n}">{n} 張</option>' for n in range(1, remaining + 1))
     entries = []
-    for zone in sold_out:
-        fields = (f'<label>{zone} 區已售罄，需求張數 <select name="qty" required>'
+    for option in sold_out:
+        label = f'{option["zone"]} 區 NT${option["price"]:,}'
+        fields = (f'<label>{esc(label)} 已售罄，需求張數 <select name="qty" required>'
                   f'<option value="" disabled selected>請選擇</option>{options}</select></label>')
-        entries.append(form("/waitlist", fields, f"登記 {zone} 區候補", zone=zone))
+        entries.append(form("/waitlist", fields, f"登記 {label} 候補", zone=option["choice"]))
     return (f"<section><h2>售罄票區候補</h2><p>本場剩餘購買額度：{remaining} 張。登記僅取得排隊資格。"
-            "重送相同需求保留原登記；換區或改張數會重新排到所選區隊尾。</p>" + "".join(entries) + "</section>")
+            "重送相同需求保留原登記；換區、改單價或改張數會重新排到隊尾。</p>" + "".join(entries) + "</section>")
 
 
 @command("/waitlist")
@@ -45,17 +46,18 @@ def register(ctx):
     ctx.require("buyer")
     if ctx.now >= ctx.cutoff:
         raise Problem("售票已截止，候補登記已停止。")
-    zone, qty = ctx.data.get("zone"), ctx.data.get("qty")
-    if zone not in PUBLIC_ZONES or qty not in ("1", "2"):
-        raise Problem("請指定 A 或 B 區，並選擇一或兩張。")
+    option = ctx.sale_option(ctx.data.get("zone"))
+    zone, price, qty = option["zone"], option["price"], ctx.data.get("qty")
+    if qty not in ("1", "2"):
+        raise Problem("請選擇一或兩張。")
     qty = int(qty)
     active = active_registration(ctx)
-    if active and active["zone"] == zone and active["qty"] == qty:
+    if active and (active["zone"], active["price"], active["qty"]) == (zone, price, qty):
         return "/me"
     if active and active["status"] == "offered":
         raise Problem("已獲配；如要放棄獲配，請聯絡客服。")
-    if ctx.free(zone) != 0:
-        raise Problem("此票區尚有可購張數，僅售罄票區可登記候補。")
+    if ctx.free(zone, price) != 0:
+        raise Problem("此票區與單價尚有可購張數，僅售罄時可登記候補。")
     if qty > ctx.remaining(ctx.actor):
         raise Problem("需求張數超過本場剩餘購買額度。")
     if active:
@@ -63,11 +65,11 @@ def register(ctx):
     wait_id = reference("W")
     ctx.db.execute(
         "INSERT INTO waitlist(id,account,zone,qty,price,status,created) "
-        "SELECT ?,?,code,?,price,'waiting',? FROM zones WHERE code=?",
-        (wait_id, ctx.actor, qty, ctx.now, zone),
+        "VALUES(?,?,?,?,?,'waiting',?)",
+        (wait_id, ctx.actor, zone, qty, price, ctx.now),
     )
     ctx.mail(ctx.actor, "registration", wait_id,
-             f"候補登記信：{zone} 區，需求 {qty} 張。目前僅取得排隊資格，尚無付款名額，不能憑此入場。")
+             f"候補登記信：{zone} 區，需求 {qty} 張，含費單價 NT${price:,}。目前僅取得排隊資格，尚無付款名額，不能憑此入場。")
     return "/me"
 
 
@@ -103,7 +105,8 @@ def history(ctx, title, account=None):
         cards.append(
             f'<article id="{esc(row["id"])}"><h3>候補登記編號：{esc(row["id"])}</h3><p>帳號：{esc(row["account"])} · '
             f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
-            f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p>{waiting}{offer}</article>"
+            f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}"
+            f" · 登記含費單價 NT${row['price']:,}</p>{waiting}{offer}</article>"
         )
     return f"<section><h2>{title}</h2>{''.join(cards)}</section>"
 
