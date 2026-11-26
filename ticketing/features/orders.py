@@ -1,6 +1,7 @@
 import re
 import secrets
 
+from ticketing.features.payment_review import refund_request_panel
 from ticketing.features.payments import order_payment
 from ticketing.web import Problem, command, esc, form, reference, stamp, view
 
@@ -123,6 +124,6 @@ def my_orders(ctx):
             f'<p>含費單價 NT${order["price"]:,} · 合計 NT${order["price"] * order["qty"]:,}</p>'
             f'<p>付款期限：{stamp(order["deadline"])}（臺灣）</p>'
             f'<p>聯絡人：{esc(order["name"])} · Email：{esc(order["email"])} · 手機：{esc(order["phone"])}</p>'
-            f'{order_payment(ctx, order)}</article>'
+            f'{order_payment(ctx, order)}{refund_request_panel(ctx, order)}</article>'
         )
     return "<section><h2>我的訂單</h2>" + ("".join(cards) or "<p>尚無訂單。</p>") + "</section>"

@@ -15,6 +15,14 @@ def payable(ctx, order):
     return order["status"] == "pending" and ctx.now < order["deadline"]
 
 
+def latest_payment_attempt(ctx, order_id):
+    return ctx.db.execute(
+        """SELECT id,kind,at,actor,detail FROM audit
+           WHERE ref=? AND kind IN ('payment_failure','payment_unknown','paid') ORDER BY id DESC LIMIT 1""",
+        (order_id,),
+    ).fetchone()
+
+
 def settle_paid(ctx, order_id):
     """Settle an authorized success once, including late confirmation, in the request transaction."""
     order = ctx.db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
@@ -40,20 +48,39 @@ def settle_paid(ctx, order_id):
 def pay(ctx):
     ctx.require("buyer")
     order_id = ctx.data.get("order_id", "")
-    order = ctx.db.execute("SELECT status FROM orders WHERE id=? AND account=?", (order_id, ctx.actor)).fetchone()
+    order = ctx.db.execute("SELECT * FROM orders WHERE id=? AND account=?", (order_id, ctx.actor)).fetchone()
     if not order:
         raise Problem("找不到這筆訂單。", 404)
     if order["status"] == "confirming":
         raise Problem("付款確認中，請勿重複付款。", 409)
-    if ctx.data.get("outcome") != "success":
+    outcome = ctx.data.get("outcome")
+    if outcome not in ("success", "failure", "unknown"):
         raise Problem("請選擇有效的模擬付款結果。")
-    settle_paid(ctx, order_id)
+    if outcome == "success":
+        settle_paid(ctx, order_id)
+    elif not payable(ctx, order):
+        raise Problem("這筆訂單已無法付款。", 409)
+    elif outcome == "failure":
+        ctx.audit("payment_failure", order_id, order["zone"], order["qty"], "付款確定失敗")
+    else:
+        ctx.db.execute("UPDATE orders SET status='confirming' WHERE id=?", (order_id,))
+        ctx.audit("payment_unknown", order_id, order["zone"], order["qty"], "已送付，結果未明")
     return f"/me#{order_id}"
 
 
 def order_payment(ctx, order):
     if payable(ctx, order):
-        return form("/pay", "", "模擬付款成功", order_id=order["id"], outcome="success")
+        attempt = latest_payment_attempt(ctx, order["id"])
+        message = ""
+        if attempt and attempt["kind"] == "payment_failure":
+            message = "<p>付款確定失敗，可在原付款期限內回原單重試。</p>"
+        fields = ('<label>模擬付款結果 <select name="outcome"><option value="success">成功</option>'
+                  '<option value="failure">確定失敗</option><option value="unknown">結果未明</option></select></label>')
+        return message + form("/pay", fields, "送出模擬付款", order_id=order["id"])
+    if order["status"] == "confirming":
+        return "<p>已送出付款，請勿重複付款。可提供訂單號請客服核對。</p>"
+    if order["status"] == "expired":
+        return "<p>付款期限已過且確認未付，名額已釋回。</p>"
     if order["status"] != "paid":
         return ""
     tickets = ctx.db.execute("SELECT id,holder FROM tickets WHERE order_id=? ORDER BY rowid", (order["id"],))
