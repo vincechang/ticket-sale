@@ -29,7 +29,7 @@ def cancel_order(ctx):
     return "/support?" + urlencode({"q": order["id"]})
 
 
-@view("/support")
+@view("/support", priority=10)
 def support_orders(ctx):
     params = search_params(ctx)
     search = ('<form method="get" action="/support">'
@@ -71,4 +71,4 @@ def support_orders(ctx):
             f'{support_payment_review(ctx, order)}{receipt}{action}{support_order_tools(ctx, order)}</article>'
         )
     results = "".join(cards) or "<p>找不到相符的訂單。</p>"
-    return f"<section><h2>訂單查詢</h2>{search}{results}</section>"
+    return f'<section id="cases"><h2>訂單查詢</h2>{search}{results}</section>'

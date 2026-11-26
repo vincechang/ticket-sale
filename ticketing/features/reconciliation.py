@@ -91,6 +91,6 @@ def zone_counts(ctx, zone):
     orders = dict(ctx.db.execute(
         "SELECT status,SUM(qty) FROM orders WHERE zone=? GROUP BY status", (zone,),
     ))
-    return (f" · 候補 {waiting} 筆／需求 {demand} 張 · 候補獲配 {offered} 張"
-            f" · 待付款 {orders.get('pending', 0)} 張 · 付款確認中 {orders.get('confirming', 0)} 張"
-            f" · 已售 {orders.get('paid', 0)} 張")
+    return (f'<div class="counts"><span>候補 {waiting} 筆／需求 {demand} 張</span><span>候補獲配 {offered} 張</span>'
+            f'<span>待付款 {orders.get("pending", 0)} 張</span><span>付款確認中 {orders.get("confirming", 0)} 張</span>'
+            f'<span>已售 {orders.get("paid", 0)} 張</span></div>')

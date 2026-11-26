@@ -81,13 +81,13 @@ def order_payment(ctx, order):
         attempt = latest_payment_attempt(ctx, order["id"])
         message = ""
         if attempt and attempt["kind"] == "payment_failure":
-            message = "<p>付款確定失敗，可在原付款期限內回原單重試。</p>"
+            message = '<p class="notice notice-alert">付款確定失敗，可在原付款期限內回原單重試。</p>'
         fields = ('<label>模擬付款結果 <select name="outcome"><option value="success">成功</option>'
                   '<option value="failure">確定失敗</option><option value="unknown">結果未明</option></select></label>')
         return message + form("/pay", fields, "送出模擬付款", order_id=order["id"],
                               attempt=attempt["id"] if attempt else 0)
     if order["status"] == "confirming":
-        return "<p>已送出付款，請勿重複付款。可提供訂單號請客服核對。</p>"
+        return '<p class="notice">已送出付款，請勿重複付款。可提供訂單號請客服核對。</p>'
     if order["status"] == "expired":
         return "<p>付款期限已過且確認未付，名額已釋回。</p>"
     if order["status"] != "paid":
@@ -100,12 +100,12 @@ def order_payment(ctx, order):
     ) + "</ul>"
 
 
-def ticket_link(ticket_id):
+def ticket_link(ticket_id, label="開啟電子票"):
     ticket_id = esc(ticket_id)
-    return f'<a href="/me?ticket={ticket_id}#ticket">開啟電子票 {ticket_id}</a>'
+    return f'<a href="/me?ticket={ticket_id}#ticket">{esc(label)} {ticket_id}</a>'
 
 
-@view("/me")
+@view("/me", priority=0)
 def ticket_face(ctx):
     ticket_id = ctx.data.get("ticket")
     if not ticket_id:
@@ -122,4 +122,4 @@ def ticket_face(ctx):
     return ('<section id="ticket"><h2>電子票</h2><p>活動：12 月 19 日展演廳首場</p>'
             f'<p>{esc(ticket["zone"])} 區 · 含費單價 NT${ticket["price"]:,}</p>'
             f'<p>票號：{esc(ticket["id"])} · 持票帳號：{esc(ctx.actor)}</p>'
-            f'<p>{admission}</p></section>')
+            f'<p class="admission">{admission}</p></section>')

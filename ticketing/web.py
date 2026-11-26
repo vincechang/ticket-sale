@@ -22,6 +22,18 @@ IDENTITIES = {
 BUYER_EMAILS = {actor: f"{actor}@example.test" for actor, (_, role) in IDENTITIES.items() if role == "buyer"}
 VENUE_CAPACITY = {"A": 160, "B": 240}
 PAGES = {"/": "活動", "/me": "個人頁", "/support": "客服", "/ops": "營運"}
+PAGE_INDEX = {
+    "/me": (("tasks", "限時待辦"), ("tickets", "我的電子票"), ("orders", "我的訂單"),
+            ("registrations", "我的候補"), ("inbox", "本機信箱")),
+    "/support": (("cases", "訂單查詢"), ("registrations", "候補登記紀錄"), ("code-check", "本機測試驗碼"),
+                 ("inventory", "票區名額"), ("sources", "核定名額來源")),
+    "/ops": (("inventory", "票區名額"), ("approval", "主辦核定名額"), ("sources", "核定名額來源"),
+             ("clock", "測試時鐘"), ("delivery", "本機獲配通知")),
+}
+ASSETS = {
+    "/style.css": ("text/css", Path(__file__).with_name("style.css").read_bytes()),
+    "/order.js": ("text/javascript", Path(__file__).with_name("order.js").read_bytes()),
+}
 views = defaultdict(list)
 commands = {}
 maintenance = []
@@ -29,9 +41,9 @@ extra_schema = []
 TAIPEI = timezone(timedelta(hours=8))
 
 
-def view(path):
+def view(path, *, priority=50):
     def register(function):
-        views[path].append(function)
+        views[path].append((priority, function))
         return function
     return register
 
@@ -89,6 +101,17 @@ def reference(prefix):
 def form(path, fields, label, **hidden):
     inputs = "".join(f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">' for k, v in hidden.items())
     return f'<form method="post" action="{esc(path)}">{inputs}{fields}<button>{esc(label)}</button></form>'
+
+
+def identity_form(actor="", *, buyers_only=False):
+    choices = [] if buyers_only else ['<option value="">訪客</option>']
+    for key, (name, role) in IDENTITIES.items():
+        if not buyers_only or role == "buyer":
+            selected = " selected" if key == actor else ""
+            choices.append(f'<option value="{key}"{selected}>{name}</option>')
+    label = "買家身分" if buyers_only else "測試身分"
+    fields = f'<label>{label}<select name="actor">{"".join(choices)}</select></label>'
+    return form("/identity", fields, "切換至買家身分" if buyers_only else "切換身分")
 
 
 def awaiting_checkout(offer, now):
@@ -230,6 +253,11 @@ class Application:
                 raise Problem("只接受本機連線。", 403)
             if method not in ("GET", "POST"):
                 raise Problem("不支援的操作。", 405)
+            if method == "GET" and path in ASSETS:
+                media_type, content = ASSETS[path]
+                start_response("200 OK", headers + [("Content-Type", f"{media_type}; charset=utf-8"),
+                                                    ("Content-Length", str(len(content)))])
+                return [content]
             cookie = SimpleCookie(environ.get("HTTP_COOKIE", "")).get("demo_actor")
             if cookie and cookie.value in IDENTITIES:
                 actor = cookie.value
@@ -271,8 +299,9 @@ class Application:
                 elif path in PAGES:
                     if path != "/":
                         ctx.require({"/me": "buyer", "/support": "support", "/ops": "ops"}[path])
-                    body = "".join(fn(ctx) or "" for fn in views[path])
-                    body, status = layout(ctx, PAGES[path], body), 200
+                    sections = sorted(views[path], key=lambda item: item[0])
+                    body = "".join(fn(ctx) or "" for _, fn in sections)
+                    body, status = layout(actor, path, body, ctx.now), 200
                 else:
                     raise Problem("找不到此頁。", 404)
             except Problem:
@@ -281,9 +310,9 @@ class Application:
                 raise
             db.commit()
         except Problem as error:
-            body, status = f'<html lang="zh-Hant"><meta charset="utf-8"><p>{esc(error)}</p><a href="/">回活動頁</a></html>', error.status
+            body, status = error_page(actor, str(error)), error.status
         except (ValueError, UnicodeError):
-            body, status = "無效的表單內容。", 400
+            body, status = error_page(actor, "無效的表單內容，請重新開啟表單。"), 400
         finally:
             if db is not None:
                 db.close()
@@ -293,26 +322,40 @@ class Application:
         return [payload]
 
 
-def layout(ctx, title, body):
-    actor_name = IDENTITIES.get(ctx.actor, ("訪客", ""))[0]
-    choices = '<option value="">訪客</option>' + "".join(
-        f'<option value="{actor}"{" selected" if actor == ctx.actor else ""}>{name}</option>'
-        for actor, (name, _) in IDENTITIES.items()
-    )
-    links = '<a href="/">活動</a>'
-    page = {"buyer": "/me", "support": "/support", "ops": "/ops"}.get(ctx.role)
-    if page:
-        links += f' · <a href="{page}">{PAGES[page]}</a>'
-    selector = form("/identity", f'<label>測試身分 <select name="actor">{choices}</select></label>', "切換")
-    return (f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{title}｜展演廳售票</title><style>body{{font:1rem/1.6 system-ui;max-width:60rem;margin:auto;padding:1rem;color:#182437}}'
-            f'button,input,select{{font:inherit;max-width:100%}}button{{cursor:pointer}}section,article,fieldset{{padding:.75rem;margin:.75rem 0;border:1px solid #bac5d2}}'
-            f'form{{margin:.5rem 0}}label{{display:inline-block;margin:.2rem .4rem .2rem 0}}table{{display:block;overflow:auto}}th,td{{padding:.3rem}}</style></head>'
-            f'<body><header><strong>本機售票演練</strong> · {esc(actor_name)} · 測試時間 {stamp(ctx.now)}（臺灣）{selector}<nav>{links}</nav></header>'
-            f'<main><h1>{esc(title)}</h1>{body}</main><footer>測試配額與模擬付款；通知只寄到本機信箱。</footer></body></html>')
+def layout(actor, path, body, now=None):
+    name, role = IDENTITIES.get(actor, ("訪客", "guest"))
+    role_page = {"buyer": "/me", "support": "/support", "ops": "/ops"}.get(role)
+    links = []
+    for destination in ("/", role_page):
+        if destination:
+            current = ' aria-current="page"' if destination == path else ""
+            links.append(f'<a href="{destination}"{current}>{PAGES[destination]}</a>')
+    clock = f'<p>測試時間：{stamp(now)}（臺灣）</p>' if now is not None else ""
+    title = PAGES.get(path, "無法完成操作")
+    if path in PAGE_INDEX:
+        index = "".join(f'<a href="#{anchor}">{label}</a>' for anchor, label in PAGE_INDEX[path])
+        body = (f'<div class="wrap workspace"><h1>{title}</h1><div class="work-grid">'
+                f'<nav class="page-index" aria-label="{title}目錄">{index}</nav>'
+                f'<div class="work-sections">{body}</div></div></div>')
+    return (f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{title}｜展演廳售票</title><link rel="icon" href="data:,">'
+            f'<link rel="stylesheet" href="/style.css"></head><body>'
+            f'<a class="skip" href="#main">跳至主要內容</a><header class="site-header"><div class="wrap masthead">'
+            f'<a class="brand" href="/">展演廳售票</a><details class="identity"><summary>本機演練 · {name}</summary>'
+            f'<div class="identity-panel">{identity_form(actor)}{clock}</div></details></div>'
+            f'<div class="nav-rule"><nav class="wrap site-nav" aria-label="主要導覽">{"".join(links)}</nav></div></header>'
+            f'<main id="main" tabindex="-1">{body}</main><footer class="wrap">'
+            f'本機售票演練 · 測試配額與模擬付款；通知只寄到本機信箱。</footer></body></html>')
 
 
-@view("/me")
+def error_page(actor, message):
+    body = (f'<div class="wrap error-page"><h1>無法完成操作</h1><p class="notice notice-alert">{esc(message)}</p>'
+            '<a href="/">回活動頁</a></div>')
+    return layout(actor, None, body)
+
+
+@view("/me", priority=90)
 def inbox(ctx):
     rows = ctx.db.execute(
         """SELECT m.ref,m.body,m.kind,m.account,w.id,w.order_id,w.status,w.deadline
@@ -331,5 +374,5 @@ def inbox(ctx):
             if link:
                 body += " " + link
         messages.append(f'<p>{ref}：{body}</p>')
-    return ("<section><h2>本機信箱</h2>" + "".join(messages)
+    return ('<section id="inbox"><h2>本機信箱</h2>' + ("".join(messages) or "<p>目前沒有收到通知。</p>")
             + f'<p>本機 Email：{esc(BUYER_EMAILS[ctx.actor])}（客服可用此地址查詢候補）</p></section>')

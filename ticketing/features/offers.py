@@ -1,7 +1,7 @@
 from urllib.parse import urlencode
 
 from ticketing.features.orders import CONTACT_FIELDS, create_pending_order
-from ticketing.web import Problem, awaiting_checkout, command, esc, extra_schema, form, settle, stamp, view
+from ticketing.web import Problem, awaiting_checkout, command, esc, extra_schema, form, offer_link, settle, stamp, view
 
 
 extra_schema.append("""
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS demo_offer_mail_failure(singleton INTEGER PRIMARY KEY
 def delivery_control(ctx):
     armed = ctx.db.execute("SELECT 1 FROM demo_offer_mail_failure").fetchone()
     status = "下一次投遞會失敗" if armed else "正常"
-    return (f"<section><h2>本機獲配通知</h2><p>投遞狀態：{status}。可模擬本機信箱暫時無法接收；"
+    return (f'<section id="delivery"><h2>本機獲配通知</h2><p>投遞狀態：{status}。可模擬本機信箱暫時無法接收；'
             "客服可從原候補登記重送。</p>"
             + form("/demo/offer-mail", "", "模擬下一次獲配通知寄送失敗") + "</section>")
 
@@ -60,7 +60,33 @@ def own_offer(ctx, wait_id):
     return offer
 
 
-@view("/me")
+@view("/me", priority=10)
+def due_tasks(ctx):
+    rows = ctx.db.execute("""
+        SELECT id,zone,qty,deadline,status,id AS order_id FROM orders
+        WHERE account=:actor AND status='pending' AND deadline>:now
+        UNION ALL
+        SELECT id,zone,qty,deadline,status,order_id FROM waitlist
+        WHERE account=:actor AND status='offered' AND order_id IS NULL AND deadline>:now
+        ORDER BY deadline,id
+    """, {"actor": ctx.actor, "now": ctx.now})
+    tasks = []
+    for row in rows:
+        if row["order_id"]:
+            state = "訂單待付款"
+            link = f'<a href="#{esc(row["id"])}">前往原單付款</a>'
+        else:
+            state = "候補已獲配"
+            link = offer_link(row, ctx.now)
+        tasks.append(f'<li><div><strong>{state}</strong> · {esc(row["zone"])} 區 · {row["qty"]} 張'
+                     f'<p>付款期限：{stamp(row["deadline"])}（臺灣）</p></div>{link}</li>')
+    content = "<p>目前沒有需要付款或確認結帳的項目。</p>"
+    if tasks:
+        content = '<ul class="due-list">' + "".join(tasks) + "</ul>"
+    return f'<section id="tasks"><h2>限時待辦</h2>{content}</section>'
+
+
+@view("/me", priority=0)
 def offer_entry(ctx):
     if "offer" not in ctx.data:
         return ""

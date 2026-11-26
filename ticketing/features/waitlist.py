@@ -26,19 +26,19 @@ def active_registration(ctx):
 @view("/")
 def registration_entries(ctx):
     if ctx.now >= ctx.cutoff:
-        return "<p>售票已截止，候補登記已停止。</p>"
+        return '<p class="wrap event-note">售票已截止，候補登記已停止。</p>'
     sold_out = [option for option in ctx.sale_options() if ctx.free(option["zone"]) == 0]
     if not sold_out:
         return ""
     if ctx.role != "buyer":
         labels = "、".join(f"{esc(item['zone'])} 區 NT${item['price']:,}" for item in sold_out)
-        return f"<p>{labels} 已售罄；切換至買家身分即可登記候補。</p>"
+        return f'<p class="wrap event-note">{labels} 已售罄；切換至買家身分即可登記候補。</p>'
     active = active_registration(ctx)
     if active and active["status"] == "offered":
-        return '<p>已有候補獲配，請至<a href="/me">個人頁</a>查看。</p>'
+        return '<p class="wrap event-note">已有候補獲配，請至<a href="/me">個人頁</a>查看。</p>'
     remaining = ctx.remaining(ctx.actor)
     if remaining <= 0:
-        return "<p>本場剩餘購買額度：0 張，無法登記新的候補需求。</p>"
+        return '<p class="wrap event-note">本場剩餘購買額度：0 張，無法登記新的候補需求。</p>'
     options = "".join(f'<option value="{n}">{n} 張</option>' for n in range(1, remaining + 1))
     entries = []
     for option in sold_out:
@@ -47,7 +47,7 @@ def registration_entries(ctx):
                   f'<option value="" disabled selected>請選擇</option>{options}</select></label>')
         entries.append(form("/waitlist", fields, f"登記 {label} 候補", zone=option["choice"],
                             request_key=secrets.token_urlsafe(18)))
-    return (f"<section><h2>售罄票區候補</h2><p>本場剩餘購買額度：{remaining} 張。登記僅取得排隊資格。"
+    return (f'<section class="wrap waitlist-entry"><h2>售罄票區候補</h2><p>本場剩餘購買額度：{remaining} 張。登記僅取得排隊資格。'
             "重送相同需求保留原登記；換區、改單價或改張數會重新排到隊尾。</p>" + "".join(entries) + "</section>")
 
 
@@ -178,7 +178,9 @@ def history(ctx, title, account=None):
             f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}"
             f" · 登記含費單價 NT${row['price']:,}</p>{waiting}{offer}</article>"
         )
-    return f"<section><h2>{title}</h2>{''.join(cards)}</section>"
+    empty = "目前沒有候補登記。" if account else "找不到相符的候補登記。"
+    records = "".join(cards) or f"<p>{empty}</p>"
+    return f'<section id="registrations"><h2>{title}</h2>{records}</section>'
 
 
 @view("/me")
@@ -186,6 +188,6 @@ def my_registrations(ctx):
     return history(ctx, "我的候補", ctx.actor)
 
 
-@view("/support")
+@view("/support", priority=20)
 def registration_history(ctx):
     return history(ctx, "候補登記紀錄")

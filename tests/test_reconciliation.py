@@ -40,7 +40,8 @@ class Reconciliation(AllocationJourney):
         for detail in (f"公開可購 {free} 張", f"候補 {waiting} 筆／需求 {demand} 張", f"候補獲配 {offered} 張",
                        f"待付款 {pending} 張", f"付款確認中 {confirming} 張", f"已售 {sold} 張"):
             self.assertIn(detail, row)
-        prices = re.findall(rf"<li>{zone} 區 · (?:另批核定)?含費單價 NT\$[\d,]+ · 可購 (\d+) 張", self.get("/"))
+        prices = re.findall(rf"{zone} 區 · (?:另批核定)?含費單價 NT\$[\d,]+ · 可購 (\d+) 張",
+                            visible_text(self.get("/")))
         self.assertTrue(prices, "首頁沒有列出此區的核定價格")
         self.assertEqual(sum(map(int, prices)), free)
 
@@ -381,7 +382,7 @@ class Reconciliation(AllocationJourney):
         self.submit(self.get("/ops", "ops"), "ops", "/ops/capacity",
                     source="increase", zone="A", price=1450, qty=2)
         self.assert_zone("A", free=2, waiting=1, demand=1, pending=1)
-        option = re.search(r'<option value="([^"]+)">A 區 · 另批核定 NT\$1,450', self.get("/", "bob"))[1]
+        option = re.search(r'<option value="([^"]+)"[^>]*>A 區 · 另批核定 NT\$1,450', self.get("/", "bob"))[1]
         other_price = self.hold("bob", option, 1)
         self.submit(self.get("/me", "bob"), "bob", "/pay", other_price, outcome="success")
         self.cancel(original)

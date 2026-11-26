@@ -23,7 +23,7 @@ CREATE VIEW IF NOT EXISTS sale_options AS
 """)
 
 
-@view("/ops")
+@view("/ops", priority=20)
 def approval_form(ctx):
     sources = "".join(f'<option value="{key}">{label}</option>' for key, label in SOURCES.items())
     zones = "".join(f'<option value="{zone}">{zone} 區</option>' for zone in VENUE_CAPACITY)
@@ -31,7 +31,7 @@ def approval_form(ctx):
               f'<label>票區 <select name="zone">{zones}</select></label>'
               '<label>核定張數 <input name="qty" type="number" min="1" required></label>'
               '<label>該批含費單價（NT$） <input name="price" type="number" min="1" required></label>')
-    return ('<section><h2>主辦核定名額</h2><p>依本場測試核定條件輸入張數與價格。'
+    return ('<section id="approval"><h2>主辦核定名額</h2><p>依本場測試核定條件輸入張數與價格。'
             '工作人員與公關憑證由主辦另行處理。</p>'
             + form("/ops/capacity", fields, "登錄核定名額", request_key=reference("C")) + '</section>')
 
@@ -76,24 +76,27 @@ def approve_capacity(ctx):
     return f"/ops#{key}"
 
 
-@view("/ops")
+@view("/ops", priority=10)
 @view("/support")
 def zone_availability(ctx):
     items = []
+    batches = []
     for zone in ctx.db.execute("SELECT code,quota,reserved FROM zones ORDER BY code"):
         code = zone["code"]
         available = ctx.public_free(code)
         counts = zone_counts(ctx, code) if ctx.role == "ops" else ""
-        items.append(f"<li>{esc(code)} 區 · 可售配額 {zone['quota']} 張 · 公開可購 {available} 張 · "
-                     f"保留量 {zone['reserved']} 張 · 場容 {VENUE_CAPACITY[code]} 人{counts}</li>")
+        items.append(f'<li><strong>{esc(code)} 區 · 可售配額 {zone["quota"]} 張</strong> · '
+                     f'<b>公開可購 {available} 張</b> · 保留量 {zone["reserved"]} 張 · 場容 {VENUE_CAPACITY[code]} 人'
+                     f'{counts}</li>')
     for option in ctx.sale_options():
         code, price = option["zone"], option["price"]
         available = ctx.public_free(code, price)
-        items.append(f"<li>{esc(code)} 區 · 含費單價 NT${price:,} · 配額 {option['quota']} 張 · 公開可購 {available} 張</li>")
-    return f"<section><h2>票區名額</h2><ul>{''.join(items)}</ul></section>"
+        batches.append(f"<li>{esc(code)} 區 · 含費單價 NT${price:,} · 配額 {option['quota']} 張 · 公開可購 {available} 張</li>")
+    return (f'<section id="inventory"><h2>票區名額</h2><ul class="ledger">{"".join(items)}</ul>'
+            f'<h3>依含費單價核對</h3><ul class="price-ledger">{"".join(batches)}</ul></section>')
 
 
-@view("/ops")
+@view("/ops", priority=30)
 @view("/support")
 def capacity_history(ctx):
     query = ctx.data.get("capacity_ref", "").strip()
@@ -108,4 +111,4 @@ def capacity_history(ctx):
         f'<article id="{esc(row["ref"])}"><h3>核定紀錄 {esc(row["ref"])}</h3>'
         f'<p>來源：{esc(row["detail"])} · {esc(row["zone"])} 區 · {row["qty"]} 張 · 含費單價 NT${row["price"]:,} · '
         f'操作者：{esc(row["actor"])} · 時間：{stamp(row["at"])}（臺灣）</p></article>' for row in rows)
-    return "<section><h2>核定名額來源</h2>" + search + (records or "<p>找不到相符的核定紀錄。</p>") + "</section>"
+    return '<section id="sources"><h2>核定名額來源</h2>' + search + (records or "<p>找不到相符的核定紀錄。</p>") + "</section>"
