@@ -79,6 +79,8 @@ def order_payment(ctx, order):
         return message + form("/pay", fields, "送出模擬付款", order_id=order["id"])
     if order["status"] == "confirming":
         return "<p>已送出付款，請勿重複付款。可提供訂單號請客服核對。</p>"
+    if order["status"] == "expired":
+        return "<p>付款期限已過且確認未付，名額已釋回。</p>"
     if order["status"] != "paid":
         return ""
     tickets = ctx.db.execute("SELECT id FROM tickets WHERE order_id=? AND holder=? ORDER BY rowid",

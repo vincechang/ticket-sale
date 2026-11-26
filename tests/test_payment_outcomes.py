@@ -198,6 +198,7 @@ class PaymentOutcomes(Journey):
                     self.assertIn("A 區 · 1 張 · 已付款", visible_text(paid))
                 else:
                     self.assertNotIn('action="/pay"', buyer)
+                    self.assertIn("確認未付，名額已釋回", visible_text(buyer))
                     self.assertIn("A 區 · 含費單價 NT$1,800 · 可購 1 張", event)
                     self.assertIn("剩餘購買額度：2 張", event)
                     recorded = self.support_order_text(order_id)
