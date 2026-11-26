@@ -59,6 +59,24 @@ class Reconciliation(AllocationJourney):
                 destination = self.follow_record(order, recipient)
                 self.assertIn("獲配通知：已寄送", self.record(destination, recipient))
 
+    def test_public_successors_are_linked_per_order_even_when_the_same_buyer_takes_both_units(self):
+        for next_buyer in ("dan", "bob"):
+            with self.subTest(next_buyer=next_buyer):
+                self.configure(capacities=(2, 0))
+                source = self.hold("carol", "A", 2)
+                self.cancel(source)
+                first = self.hold("bob", "A", 1)
+                self.assertIn("尚未再分配 1 張", self.lookup(source))
+                second = self.hold(next_buyer, "A", 1)
+                card = re.search(rf'<article id="{source}">(.*?)</article>', self.lookup(source), re.S)[1]
+                destinations = re.findall(r"<p>公開購票承接.*?</p>", card)
+                self.assertEqual(len(destinations), 2)
+                for order, buyer in ((first, "bob"), (second, next_buyer)):
+                    summary, = (row for row in destinations if order in row)
+                    self.assertIn("公開購票承接 1 張", visible_text(summary))
+                    self.assertIn(buyer, visible_text(summary))
+                    self.assertEqual(order_ids(self.follow_record(summary, order)), {order})
+
     def test_idle_expiries_allocate_at_each_deadline_and_keep_the_release_chain(self):
         for visit_at_first_deadline in (False, True):
             with self.subTest(visit_at_first_deadline=visit_at_first_deadline):

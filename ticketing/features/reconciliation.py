@@ -65,16 +65,19 @@ def mail_receipt(ctx, ref, kind, label):
 
 def release_destinations(ctx, release_id):
     rows = ctx.db.execute(
-        """SELECT wait_id,order_id IS NOT NULL AS public_order,COUNT(*) AS qty FROM released_units
-           WHERE release_id=? GROUP BY wait_id,public_order ORDER BY MIN(id)""", (release_id,),
+        """SELECT u.wait_id,u.order_id,o.account,COUNT(*) AS qty FROM released_units u
+           LEFT JOIN orders o ON o.id=u.order_id
+           WHERE u.release_id=? GROUP BY u.wait_id,u.order_id,o.account ORDER BY MIN(u.id)""", (release_id,),
     )
     items = []
     for row in rows:
         if row["wait_id"]:
             items.append(f'<p>遞補登記：{support_link(row["wait_id"])} · 承接 {row["qty"]} 張</p>')
+        elif row["order_id"]:
+            items.append(f'<p>公開購票承接 {row["qty"]} 張 · 下單帳號：{esc(row["account"])} · '
+                         f'訂單號：{support_link(row["order_id"])}</p>')
         else:
-            status = "公開購票承接" if row["public_order"] else "尚未再分配"
-            items.append(f'<p>{status} {row["qty"]} 張。</p>')
+            items.append(f'<p>尚未再分配 {row["qty"]} 張。</p>')
     return "".join(items) or "<p>此筆舊釋回未留存遞補連結。</p>"
 
 
