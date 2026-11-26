@@ -28,7 +28,7 @@ def active_registration(ctx):
 def registration_entries(ctx):
     if ctx.now >= ctx.cutoff:
         return "<p>售票已截止，候補登記已停止。</p>"
-    sold_out = [option for option in ctx.sale_options() if ctx.free(option["zone"], option["price"]) == 0]
+    sold_out = [option for option in ctx.sale_options() if ctx.free(option["zone"]) == 0]
     if not sold_out:
         return ""
     if ctx.role != "buyer":
@@ -81,8 +81,8 @@ def register_demand(ctx):
         return active["id"]
     if active and active["status"] == "offered":
         raise Problem("已獲配；如要放棄獲配，請聯絡客服。")
-    if ctx.free(zone, price) != 0:
-        raise Problem("此票區與單價尚有可購張數，僅售罄時可登記候補。")
+    if ctx.free(zone) != 0:
+        raise Problem("此票區尚有可購張數，僅全區售罄時可登記候補。")
     if qty > ctx.remaining(ctx.actor):
         raise Problem("需求張數超過本場剩餘購買額度。")
     if active:

@@ -122,8 +122,8 @@ class NewPublicCapacity(Journey):
 
     def test_waiters_keep_the_price_they_selected_when_another_batch_is_added_or_released(self):
         self.configure(capacities=(0, 1), reserves=(1, 0))
-        self.post("/ops/capacity", "ops", **self.adjustment("reserve", "A", 1, 1450))
         self.register("alice", "A", 1)
+        self.post("/ops/capacity", "ops", **self.adjustment("reserve", "A", 1, 1450))
         choice = self.other_price_choice(self.get("/", "carol"), "1,450")
         original, = order_ids(self.post("/order", "carol", **self.order_fields("carol", choice, 1)))
         self.now += 10
@@ -148,6 +148,19 @@ class NewPublicCapacity(Journey):
                           phone="0912345678", price=1800)
         self.assertIn("含費單價 NT$1,450 · 合計 NT$2,900", visible_text(order))
         self.assertIn("A 區 · 另批核定含費單價 NT$1,450 · 可購 0 張", visible_text(self.get("/")))
+        self.assertIn("狀態：候補中", self.get("/me", "alice"))
+
+    def test_a_publicly_available_price_closes_all_new_waitlist_entries_for_its_zone(self):
+        self.configure(capacities=(0, 1))
+        self.register("alice", "A", 1)
+        entry, = registration_forms(self.get("/", "bob"))
+        stale = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', entry))
+        self.post("/ops/capacity", "ops", **self.adjustment("increase", "A", 1, 1450))
+
+        status, _, _ = self.request("POST", "/waitlist", "bob", **stale, qty=1)
+        self.assertTrue(400 <= status < 500, status)
+        self.assertFalse(registration_forms(self.get("/", "bob")))
+        self.assertNotIn("候補登記編號：", self.get("/me", "bob"))
         self.assertIn("狀態：候補中", self.get("/me", "alice"))
 
     def test_invalid_or_unauthorized_adjustments_leave_both_balances_and_history_intact(self):

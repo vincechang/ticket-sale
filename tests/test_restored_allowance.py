@@ -12,17 +12,17 @@ class RestoredAllowance(AllocationJourney):
         order_b = self.hold("alice", "B", 1)
         return order_a, wait_id, order_b
 
-    def test_stale_application_for_two_is_rejected_after_ordering_one_in_b(self):
+    def test_stale_waitlist_registration_request_for_two_is_rejected_after_ordering_one_in_b(self):
         self.configure(capacities=(0, 2))
         entry, = registration_forms(self.get("/", "alice"))
         self.assertIn('name="zone" value="A"', entry)
         self.assertIn('value="2"', entry)
-        application = dict(zone="A", qty=2)
+        registration_request = dict(zone="A", qty=2)
 
         self.hold("alice", "B", 1)
         current, = registration_forms(self.get("/", "alice"))
         self.assertNotIn('value="2"', current)
-        code, _, error = self.request("POST", "/waitlist", "alice", **application)
+        code, _, error = self.request("POST", "/waitlist", "alice", **registration_request)
         self.assertTrue(400 <= code < 500, code)
         self.assertIn("剩餘購買額度", error)
         self.assertFalse(registration_ids(self.get("/me", "alice")))
