@@ -9,6 +9,11 @@ from tests.test_waitlist import inbox, registration_ids
 
 
 class Reconciliation(AllocationJourney):
+    def tick_during_next_request(self, seconds):
+        first_read = iter([self.start + seconds])
+        self.now = self.start + seconds + 1
+        self.app.clock = lambda: next(first_read, self.now)
+
     def lookup(self, query):
         return self.get("/support?" + urlencode({"q": query}), "staff")
 
@@ -107,6 +112,58 @@ class Reconciliation(AllocationJourney):
                     successor = self.record(self.follow_record(source, alice), alice)
                     self.assertIn("獲配時間：12/19 19:10:00", successor)
                     self.assertIn("獲配付款期限：12/19 20:00:00", successor)
+
+    def test_a_clock_tick_during_cancellation_keeps_the_command_and_scheduled_release_in_order(self):
+        for cancel_at, time in ((599, "18:09:59"), (600, "18:10:00")):
+            with self.subTest(cancel_at=time):
+                self.now = self.start
+                self.configure(capacities=(2, 0))
+                expiring = self.hold("carol", "A", 1)
+                self.now += 60
+                cancelled = self.hold("dan", "A", 1)
+                alice = self.register("alice", "A", 2)
+                bob = self.register("bob", "A", 1)
+                form = self.lookup(cancelled)
+
+                self.tick_during_next_request(cancel_at)
+                self.submit(form, "staff", "/cancel", cancelled)
+
+                self.assert_zone("A", free=1, waiting=1, demand=2, offered=1)
+                self.assertIn("狀態：候補中", self.record(self.lookup(alice), alice))
+                self.assertIn(f"取消時間：12/19 {time}", visible_text(self.lookup(cancelled)))
+                self.assertIn("釋回時間：12/19 18:10:00", visible_text(self.lookup(expiring)))
+                first, second = (cancelled, expiring) if cancel_at < 600 else (expiring, cancelled)
+                awarded = self.record(self.follow_record(self.lookup(first), bob), bob)
+                self.assertIn(f"獲配時間：12/19 {time}", awarded)
+                self.assertIn(f"最後投遞：12/19 {time}", awarded)
+                self.assertIn("尚未再分配 1 張", self.lookup(second))
+
+    def test_tied_deadlines_release_together_while_an_on_time_unknown_payment_awaits_confirmation(self):
+        self.configure(capacities=(3, 0))
+        first = self.hold("carol", "A", 1)
+        second = self.hold("carol", "A", 1)
+        disputed = self.hold("dan", "A", 1)
+        alice = self.register("alice", "A", 2)
+        bob = self.register("bob", "A", 1)
+
+        payment = self.get("/me", "dan")
+        self.tick_during_next_request(599)
+        self.submit(payment, "dan", "/pay", disputed, outcome="unknown")
+        self.assert_zone("A", free=0, waiting=1, demand=1, offered=2, confirming=1)
+        for source in (first, second):
+            offer = self.record(self.follow_record(self.lookup(source), alice), alice)
+            self.assertIn("獲配時間：12/19 18:10:00", offer)
+        unresolved = self.lookup(disputed)
+        self.assertIn("付款確認中", unresolved)
+        self.assertNotIn("釋回時間", unresolved)
+
+        self.tick_during_next_request(601)
+        self.submit(unresolved, "staff", "/pay/resolve", disputed, outcome="failure")
+        released = self.lookup(disputed)
+        self.assertIn("釋回時間：12/19 18:10:01", visible_text(released))
+        offer = self.record(self.follow_record(released, bob), bob)
+        self.assertIn("獲配時間：12/19 18:10:01", offer)
+        self.assert_zone("A", free=0, offered=3)
 
     def test_local_mailbox_finds_only_its_registrations_before_checkout(self):
         self.configure(capacities=(0, 1))

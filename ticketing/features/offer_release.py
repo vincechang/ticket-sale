@@ -1,8 +1,7 @@
 from urllib.parse import urlencode
 
-from ticketing.features.offers import awaiting_checkout
 from ticketing.features.reconciliation import audit_release
-from ticketing.web import Problem, command, extra_schema, settle
+from ticketing.web import Problem, awaiting_checkout, command, extra_schema, settle
 
 
 extra_schema.append("""

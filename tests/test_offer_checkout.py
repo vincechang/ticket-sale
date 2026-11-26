@@ -133,7 +133,7 @@ class OfferCheckout(OfferJourney):
         self.assertEqual(visible_text(self.get("/support", "staff")).count("A 區 · 1 張 · 已付款"), 1)
         self.assertIn("需求 2 張 · 狀態：候補中 · 登記時間：12/19 18:00:00",
                       visible_text(self.record(self.get("/me", "alice"), alice)))
-        self.assertIn(notices, inbox(paid))
+        self.assertEqual(inbox(paid).count("不能憑此入場"), 2)
 
         self.now += 3600
         for url in (mail_link, self.offer_link(self.record(paid, bob), bob)):
@@ -147,6 +147,35 @@ class OfferCheckout(OfferJourney):
         status, headers, _ = self.request("POST", "/offer/checkout", "bob", **checkout)
         self.assertEqual((status, headers.get("Location")), (303, f"/me#{order_id}"))
         self.assertEqual(inbox(self.get("/me", "bob")), inbox(paid))
+
+    def test_confirmed_offer_mail_links_to_the_original_order_in_every_payment_state(self):
+        for state in ("待付款", "付款確認中", "已付款", "已取消", "已逾期"):
+            with self.subTest(state=state):
+                self.now = self.start
+                self.configure(capacities=(1, 0))
+                original = self.hold()
+                wait_id = self.register("bob")
+                self.release(original)
+                live = self.offer_link(inbox(self.get("/me", "bob")), wait_id)
+                fields = self.form_fields(self.get(live, "bob"), "/offer/checkout")
+                fields.update(CONTACT)
+                pending = self.post("/offer/checkout", "bob", **fields)
+                order_id, = order_ids(pending)
+                if state in ("付款確認中", "已付款"):
+                    payment = self.form_fields(pending, "/pay")
+                    self.post("/pay", "bob", **payment, outcome="unknown" if state == "付款確認中" else "success")
+                elif state == "已取消":
+                    self.release(order_id)
+                elif state == "已逾期":
+                    self.now += 3600
+
+                receipt = inbox(self.get("/me", "bob"))
+                self.assertIn(f"{wait_id}：候補獲配通知", receipt)
+                self.assertNotIn("開啟專屬獲配入口", receipt)
+                link, = re.findall(r'<a href="([^"]+)">查看原獲配訂單</a>', receipt)
+                reopened = self.get(unescape(link), "bob")
+                self.assertIn(f"A 區 · 1 張 · {state}", visible_text(self.order_card(reopened, order_id)))
+                self.assertNotIn('action="/offer/checkout"', reopened)
 
     def test_staff_resends_the_failed_message_with_the_original_cutoff(self):
         self.configure(capacities=(1, 1))

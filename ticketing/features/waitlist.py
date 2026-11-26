@@ -1,8 +1,8 @@
 import secrets
 
-from ticketing.features.offers import awaiting_checkout, can_resend_offer
+from ticketing.features.offers import can_resend_offer
 from ticketing.features.reconciliation import MATCHING_CASES, mail_receipt, release_destinations, search_params, support_link
-from ticketing.web import Problem, command, esc, extra_schema, form, offer_link, reference, stamp, view
+from ticketing.web import Problem, awaiting_checkout, command, esc, extra_schema, form, offer_link, reference, stamp, view
 
 
 STATUS = {
@@ -168,10 +168,10 @@ def history(ctx, title, account=None):
                       "獲配僅提供專屬付款機會，不能憑此入場。</p>")
         if ctx.role == "support":
             offer += support_registration_details(ctx, row)
-        elif row["order_id"]:
-            offer += offer_link(row["id"], "查看原獲配訂單")
-        elif awaiting_checkout(row, ctx.now):
-            offer += offer_link(row["id"]) + "<p>如要放棄獲配，請在確認結帳前聯絡客服。</p>"
+        else:
+            offer += offer_link(row, ctx.now)
+            if awaiting_checkout(row, ctx.now):
+                offer += "<p>如要放棄獲配，請在確認結帳前聯絡客服。</p>"
         cards.append(
             f'<article id="{esc(row["id"])}"><h3>候補登記編號：{esc(row["id"])}</h3><p>帳號：{esc(row["account"])} · '
             f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
