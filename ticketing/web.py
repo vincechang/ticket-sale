@@ -103,9 +103,9 @@ class Context:
         ).fetchone()[0]
         return orders + offers
 
-    def audit(self, kind, ref, zone, qty, detail=""):
+    def audit(self, kind, ref, zone, qty, detail="", *, actor=None):
         self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
-                        (kind, ref, self.actor, zone, qty, self.now, detail))
+                        (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail))
 
     def mail(self, account, kind, ref, body, status="sent"):
         return self.db.execute("INSERT INTO mail(account,kind,ref,body,status,at) VALUES(?,?,?,?,?,?)",
@@ -196,6 +196,8 @@ class Application:
                         location = commands[path](ctx) or "/me"
                     else:
                         raise Problem("找不到此操作。", 404)
+                    cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
+                    ctx.now, ctx.cutoff = int(self.clock()) + cfg["offset"], cfg["cutoff"]
                     for fn in hooks:
                         fn(ctx)
                     headers.append(("Location", location))
