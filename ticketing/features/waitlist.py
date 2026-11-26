@@ -70,21 +70,34 @@ def register(ctx):
     return "/me"
 
 
-def history(title, rows):
-    return f"<section><h2>{title}</h2>" + "".join(
-        f"<article><h3>候補登記編號：{esc(row['id'])}</h3><p>帳號：{esc(row['account'])} · "
-        f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
-        f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p></article>" for row in rows
-    ) + "</section>"
+def history(ctx, title, account=None):
+    rows = ctx.db.execute(
+        """SELECT w.*, a.at AS offered_at, a.actor AS offered_by
+           FROM waitlist w LEFT JOIN audit a ON a.ref=w.id AND a.kind='offer'
+           WHERE ? IS NULL OR w.account=? ORDER BY w.created DESC, w.rowid DESC""", (account, account),
+    )
+    cards = []
+    for row in rows:
+        offer = ""
+        if row["offered_at"] is not None:
+            offer = (f"<p>獲配時間：{stamp(row['offered_at'])}（臺灣） · "
+                     f"操作者：{esc(row['offered_by'])}（系統）</p>")
+        if row["deadline"] is not None:
+            offer += (f"<p>獲配付款期限：{stamp(row['deadline'])}（臺灣）。"
+                      "獲配僅提供專屬付款機會，不能憑此入場。</p>")
+        cards.append(
+            f"<article><h3>候補登記編號：{esc(row['id'])}</h3><p>帳號：{esc(row['account'])} · "
+            f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
+            f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p>{offer}</article>"
+        )
+    return f"<section><h2>{title}</h2>{''.join(cards)}</section>"
 
 
 @view("/me")
 def my_registrations(ctx):
-    rows = ctx.db.execute("SELECT * FROM waitlist WHERE account=? ORDER BY created DESC, rowid DESC", (ctx.actor,))
-    return history("我的候補", rows)
+    return history(ctx, "我的候補", ctx.actor)
 
 
 @view("/support")
 def registration_history(ctx):
-    rows = ctx.db.execute("SELECT * FROM waitlist ORDER BY created DESC, rowid DESC")
-    return history("候補登記紀錄", rows)
+    return history(ctx, "候補登記紀錄")
