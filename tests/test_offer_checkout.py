@@ -1,7 +1,5 @@
 import re
-from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from threading import Barrier
 from urllib.parse import urlsplit
 
 from tests.journey import Journey
@@ -205,20 +203,14 @@ class OfferCheckout(OfferJourney):
         page = self.get("/me", "bob")
         tabs = [self.offer_link(part, wait_id) for part in (inbox(page), self.record(page, wait_id))]
         forms = [self.form_fields(self.get(url, "bob"), "/offer/checkout") for url in tabs]
-        gate = Barrier(2, timeout=10)
-
-        def confirm(fields):
+        for fields in forms:
             fields.update(CONTACT, zone="A", qty=1, price=1, deadline=self.now, account="alice")
-            gate.wait()
-            return self.request("POST", "/offer/checkout", "bob", **fields)
-
-        with ThreadPoolExecutor(max_workers=2) as buyers:
-            first, replay = buyers.map(confirm, forms)
+        first, replay = self.submit_together([("/offer/checkout", "bob", fields) for fields in forms])
         self.assertEqual((first[0], replay[0]), (303, 303))
-        self.assertEqual(first[1]["Location"], replay[1]["Location"])
-        pending = self.get(first[1]["Location"], "bob")
+        self.assertEqual(first[1], replay[1])
+        pending = self.get(first[1], "bob")
         order_id, = order_ids(pending)
-        self.assertEqual(first[1]["Location"], f"/me#{order_id}")
+        self.assertEqual(first[1], f"/me#{order_id}")
         self.assertIn("B 區 · 2 張 · 待付款", visible_text(pending))
         self.assertIn("含費單價 NT$1,200 · 合計 NT$2,400", visible_text(pending))
         for part in ("B 區 · 含費單價 NT$1,200 · 可購 0 張", "剩餘購買額度：0 張"):

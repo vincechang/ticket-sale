@@ -97,6 +97,34 @@ def register_demand(ctx):
     return wait_id
 
 
+def support_registration_details(ctx, row):
+    details = mail_receipt(ctx, row["id"], "registration", "候補登記信")
+    details += (f'<p>獲配訂單號：{support_link(row["order_id"])}</p>' if row["order_id"]
+                else "<p>尚無訂單號。</p>")
+    if awaiting_checkout(row, ctx.now):
+        focus = {"q": row["id"]} if ctx.data.get("q") else {}
+        details += form("/offer/relinquish", "", "依本人要求放棄獲配", wait_id=row["id"], **focus)
+    if row["released_at"] is not None:
+        details += (f'<p>釋回時間：{stamp(row["released_at"])}（臺灣） · 操作者：{esc(row["released_by"])} · '
+                    f'{esc(row["released_zone"])} 區釋回 {esc(row["released_qty"])} 張 · 來源：{esc(row["detail"])}</p>')
+        details += release_destinations(ctx, row["release_id"])
+    if row["delivery"]:
+        failed = row["delivery"] == "failed"
+        status = "寄送失敗（本機信箱暫時無法接收）" if failed else "已寄送"
+        details += f"<p>獲配通知：{status} · 最後投遞：{stamp(row['attempted'])}（臺灣）</p>"
+        attempts = ctx.db.execute(
+            """SELECT kind,detail,at,actor FROM audit WHERE ref=? AND kind IN ('offer_mail_failed','offer_mail_resend')
+               ORDER BY id""", (row["id"],),
+        )
+        for attempt in attempts:
+            result = "首次寄送失敗" if attempt["kind"] == "offer_mail_failed" else attempt["detail"]
+            details += (f'<p>獲配通知投遞紀錄：{esc(result)} · {stamp(attempt["at"])}（臺灣） · '
+                        f'操作者：{esc(attempt["actor"])}</p>')
+        if failed and can_resend_offer(row, ctx.now):
+            details += form("/offer/resend", "", "重送同一封獲配通知", wait_id=row["id"])
+    return details
+
+
 def history(ctx, title, account=None):
     query = """SELECT w.*, o.status AS order_status, a.at AS offered_at, a.actor AS offered_by,
                       m.status AS delivery, m.at AS attempted,
@@ -130,39 +158,12 @@ def history(ctx, title, account=None):
         if row["deadline"] is not None:
             offer += (f"<p>獲配付款期限：{stamp(row['deadline'])}（臺灣）。"
                       "獲配僅提供專屬付款機會，不能憑此入場。</p>")
-        if ctx.role == "buyer":
-            if row["order_id"]:
-                offer += offer_link(row["id"], "查看原獲配訂單")
-            elif awaiting_checkout(row, ctx.now):
-                offer += offer_link(row["id"])
         if ctx.role == "support":
-            offer += mail_receipt(ctx, row["id"], "registration", "候補登記信")
-            offer += (f'<p>獲配訂單號：{support_link(row["order_id"])}</p>' if row["order_id"]
-                      else "<p>尚無訂單號。</p>")
-        if awaiting_checkout(row, ctx.now):
-            if ctx.role == "support":
-                focus = {"q": row["id"]} if ctx.data.get("q") else {}
-                offer += form("/offer/relinquish", "", "依本人要求放棄獲配", wait_id=row["id"], **focus)
-            else:
-                offer += "<p>如要放棄獲配，請在確認結帳前聯絡客服。</p>"
-        if ctx.role == "support" and row["released_at"] is not None:
-            offer += (f'<p>釋回時間：{stamp(row["released_at"])}（臺灣） · 操作者：{esc(row["released_by"])} · '
-                      f'{esc(row["released_zone"])} 區釋回 {esc(row["released_qty"])} 張 · 來源：{esc(row["detail"])}</p>')
-            offer += release_destinations(ctx, row["release_id"])
-        if ctx.role == "support" and row["delivery"]:
-            failed = row["delivery"] == "failed"
-            status = "寄送失敗（本機信箱暫時無法接收）" if failed else "已寄送"
-            offer += f"<p>獲配通知：{status} · 最後投遞：{stamp(row['attempted'])}（臺灣）</p>"
-            attempts = ctx.db.execute(
-                """SELECT kind,detail,at,actor FROM audit WHERE ref=? AND kind IN ('offer_mail_failed','offer_mail_resend')
-                   ORDER BY id""", (row["id"],),
-            )
-            for attempt in attempts:
-                result = "首次寄送失敗" if attempt["kind"] == "offer_mail_failed" else attempt["detail"]
-                offer += (f'<p>獲配通知投遞紀錄：{esc(result)} · {stamp(attempt["at"])}（臺灣） · '
-                          f'操作者：{esc(attempt["actor"])}</p>')
-            if failed and can_resend_offer(row, ctx.now):
-                offer += form("/offer/resend", "", "重送同一封獲配通知", wait_id=row["id"])
+            offer += support_registration_details(ctx, row)
+        elif row["order_id"]:
+            offer += offer_link(row["id"], "查看原獲配訂單")
+        elif awaiting_checkout(row, ctx.now):
+            offer += offer_link(row["id"]) + "<p>如要放棄獲配，請在確認結帳前聯絡客服。</p>"
         cards.append(
             f'<article id="{esc(row["id"])}"><h3>候補登記編號：{esc(row["id"])}</h3><p>帳號：{esc(row["account"])} · '
             f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
