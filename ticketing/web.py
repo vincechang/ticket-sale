@@ -249,4 +249,10 @@ def layout(ctx, title, body):
 @view("/me")
 def inbox(ctx):
     rows = ctx.db.execute("SELECT * FROM mail WHERE account=? AND status='sent' ORDER BY id DESC", (ctx.actor,))
-    return "<section><h2>本機信箱</h2>" + "".join(f"<p>{esc(r['ref'])}：{esc(r['body'])}</p>" for r in rows) + "</section>"
+    messages = []
+    for row in rows:
+        ref = esc(row["ref"])
+        if row["kind"] == "ticket":
+            ref = f'<a href="/me#{ref}">{ref}</a>'
+        messages.append(f'<p>{ref}：{esc(row["body"])}</p>')
+    return "<section><h2>本機信箱</h2>" + "".join(messages) + "</section>"
