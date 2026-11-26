@@ -83,12 +83,17 @@ def order_payment(ctx, order):
         return "<p>付款期限已過且確認未付，名額已釋回。</p>"
     if order["status"] != "paid":
         return ""
-    tickets = ctx.db.execute("SELECT id FROM tickets WHERE order_id=? AND holder=? ORDER BY rowid",
-                             (order["id"], ctx.actor))
+    tickets = ctx.db.execute("SELECT id,holder FROM tickets WHERE order_id=? ORDER BY rowid", (order["id"],))
     return "<ul>" + "".join(
-        f'<li><a href="/me?ticket={esc(ticket["id"])}#ticket">開啟電子票 {esc(ticket["id"])}</a></li>'
+        f'<li>{ticket_link(ticket["id"])}</li>' if ticket["holder"] == ctx.actor else
+        f'<li>票號：{esc(ticket["id"])} · 已轉讓</li>'
         for ticket in tickets
     ) + "</ul>"
+
+
+def ticket_link(ticket_id):
+    ticket_id = esc(ticket_id)
+    return f'<a href="/me?ticket={ticket_id}#ticket">開啟電子票 {ticket_id}</a>'
 
 
 @view("/me")
@@ -97,12 +102,15 @@ def ticket_face(ctx):
     if not ticket_id:
         return ""
     ticket = ctx.db.execute(
-        """SELECT t.id,t.code,o.zone,o.price FROM tickets t JOIN orders o ON t.order_id=o.id
+        """SELECT t.id,t.code,o.zone,o.price,a.at AS admitted_at FROM tickets t JOIN orders o ON t.order_id=o.id
+           LEFT JOIN audit a ON a.ref=t.id AND a.kind='admit'
            WHERE t.id=? AND t.holder=?""", (ticket_id, ctx.actor),
     ).fetchone()
     if not ticket:
         raise Problem("找不到這張電子票。", 404)
+    admission = ('已入場（本機測試），入場碼已使用。' if ticket["admitted_at"] is not None
+                 else f'入場碼：<code>{esc(ticket["code"])}</code>')
     return ('<section id="ticket"><h2>電子票</h2><p>活動：12 月 19 日展演廳首場</p>'
             f'<p>{esc(ticket["zone"])} 區 · 含費單價 NT${ticket["price"]:,}</p>'
             f'<p>票號：{esc(ticket["id"])} · 持票帳號：{esc(ctx.actor)}</p>'
-            f'<p>入場碼：<code>{esc(ticket["code"])}</code></p></section>')
+            f'<p>{admission}</p></section>')

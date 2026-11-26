@@ -2,6 +2,7 @@ from urllib.parse import urlencode
 
 from ticketing.features.orders import ORDER_STATUS
 from ticketing.features.payment_review import support_payment_review
+from ticketing.features.transfers import support_order_tools
 from ticketing.web import Problem, command, esc, form, stamp, view
 
 
@@ -32,7 +33,7 @@ def support_orders(ctx):
               f'<label>訂單號或聯絡 Email <input type="search" name="q" value="{esc(query)}"></label>'
               '<button>查詢訂單</button></form>')
     orders = ctx.db.execute(
-        """SELECT o.id,o.zone,o.qty,o.email,o.status,o.deadline,a.at AS released_at,a.kind,a.actor,
+        """SELECT o.id,o.zone,o.qty,o.name,o.email,o.phone,o.status,o.deadline,a.at AS released_at,a.kind,a.actor,
                    a.zone AS released_zone,a.qty AS released_qty,a.detail
            FROM orders o LEFT JOIN audit a ON a.ref=o.id AND a.kind IN ('cancel','expire')
            WHERE ?='' OR o.id=? COLLATE NOCASE OR o.email=? COLLATE NOCASE
@@ -52,7 +53,7 @@ def support_orders(ctx):
             f'<article><h3>訂單號 {esc(order["id"])}</h3><p>{esc(order["zone"])} 區 · '
             f'{esc(order["qty"])} 張 · {ORDER_STATUS[order["status"]]} · '
             f'聯絡 Email：{esc(order["email"])}</p><p>付款期限：{stamp(order["deadline"])}（臺灣）</p>'
-            f'{support_payment_review(ctx, order)}{action}</article>'
+            f'{support_payment_review(ctx, order)}{action}{support_order_tools(ctx, order)}</article>'
         )
     results = "".join(cards) or "<p>找不到相符的訂單。</p>"
     return f"<section><h2>訂單查詢</h2>{search}{results}</section>"
