@@ -225,6 +225,46 @@ class OfferCheckout(OfferJourney):
             self.assertIn(part, visible_text(self.get("/", "bob")))
         self.assertFalse(order_ids(self.get("/me", "alice")))
 
+    def test_failed_offer_mail_can_only_be_resent_while_its_original_order_is_payable(self):
+        for ending in ("cancelled", "confirming", "paid", "expired"):
+            with self.subTest(ending=ending):
+                self.now = self.start
+                self.configure(capacities=(1, 1))
+                original = self.hold()
+                bob = self.register("bob")
+                alice = self.register("alice")
+                self.post("/demo/offer-mail", "ops")
+                resend = self.form_fields(self.record(self.release(original), bob), "/offer/resend")
+                link = self.offer_link(self.record(self.get("/me", "bob"), bob), bob)
+                checkout = self.form_fields(self.get(link, "bob"), "/offer/checkout")
+                checkout.update(CONTACT)
+                pending = self.post("/offer/checkout", "bob", **checkout)
+                order_id, = order_ids(pending)
+                self.assertIn('action="/offer/resend"', self.record(self.get("/support", "staff"), bob))
+
+                if ending == "cancelled":
+                    self.release(order_id)
+                elif ending == "expired":
+                    self.now += 3600
+                else:
+                    payment = self.form_fields(pending, "/pay")
+                    self.post("/pay", "bob", **payment, outcome="success" if ending == "paid" else "unknown")
+
+                support = self.get("/support", "staff")
+                self.assertNotIn('action="/offer/resend"', self.record(support, bob))
+                self.assertEqual(self.request("POST", "/offer/resend", "staff", **resend)[0], 409)
+                self.assertNotIn("候補獲配通知", inbox(self.get("/me", "bob")))
+                historical = self.get(link, "bob")
+                self.assertNotIn('action="/pay"', self.order_card(historical, order_id))
+                self.assertNotIn('action="/offer/checkout"', historical)
+                if ending in ("cancelled", "expired"):
+                    self.assertIn("狀態：已獲配", self.record(support, alice))
+                if ending == "confirming":
+                    verify = self.form_fields(support, "/pay/resolve")
+                    self.post("/pay/resolve", "staff", **verify, outcome="failure")
+                    self.post("/offer/resend", "staff", **resend)
+                    self.assertIn("付款期限：12/19 19:00:00", inbox(self.get("/me", "bob")))
+
     def test_first_confirmation_requires_the_owner_valid_contact_and_an_unexpired_offer(self):
         self.configure(capacities=(1, 1))
         original = self.hold()

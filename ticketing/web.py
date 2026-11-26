@@ -90,9 +90,9 @@ def form(path, fields, label, **hidden):
     return f'<form method="post" action="{esc(path)}">{inputs}{fields}<button>{esc(label)}</button></form>'
 
 
-def offer_link(wait_id):
+def offer_link(wait_id, label="開啟專屬獲配入口"):
     url = "/me?" + urlencode({"offer": wait_id}) + "#offer"
-    return f'<a href="{esc(url)}">開啟專屬獲配入口</a>'
+    return f'<a href="{esc(url)}">{esc(label)}</a>'
 
 
 class Problem(Exception):

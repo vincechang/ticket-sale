@@ -1,7 +1,6 @@
 import secrets
 
-from ticketing.features.offer_release import can_relinquish
-from ticketing.features.offers import can_open_offer
+from ticketing.features.offers import awaiting_checkout, can_resend_offer
 from ticketing.features.reconciliation import MATCHING_CASES, mail_receipt, release_destinations, search_params, support_link
 from ticketing.web import Problem, command, esc, extra_schema, form, offer_link, reference, stamp, view
 
@@ -99,10 +98,12 @@ def register_demand(ctx):
 
 
 def history(ctx, title, account=None):
-    query = """SELECT w.*, a.at AS offered_at, a.actor AS offered_by, m.status AS delivery, m.at AS attempted,
+    query = """SELECT w.*, o.status AS order_status, a.at AS offered_at, a.actor AS offered_by,
+                      m.status AS delivery, m.at AS attempted,
                       r.id AS release_id,r.at AS released_at,r.actor AS released_by,r.zone AS released_zone,
                       r.qty AS released_qty,r.detail
                FROM waitlist w LEFT JOIN audit a ON a.ref=w.id AND a.kind='offer'
+               LEFT JOIN orders o ON o.id=w.order_id
                LEFT JOIN audit r ON r.ref=w.id AND r.kind IN ('withdraw','expire')
                LEFT JOIN mail m ON m.kind='offer' AND m.ref=w.id """
     if account is None:
@@ -129,13 +130,16 @@ def history(ctx, title, account=None):
         if row["deadline"] is not None:
             offer += (f"<p>獲配付款期限：{stamp(row['deadline'])}（臺灣）。"
                       "獲配僅提供專屬付款機會，不能憑此入場。</p>")
-        if ctx.role == "buyer" and can_open_offer(row, ctx.now):
-            offer += offer_link(row["id"])
+        if ctx.role == "buyer":
+            if row["order_id"]:
+                offer += offer_link(row["id"], "查看原獲配訂單")
+            elif awaiting_checkout(row, ctx.now):
+                offer += offer_link(row["id"])
         if ctx.role == "support":
             offer += mail_receipt(ctx, row["id"], "registration", "候補登記信")
             offer += (f'<p>獲配訂單號：{support_link(row["order_id"])}</p>' if row["order_id"]
                       else "<p>尚無訂單號。</p>")
-        if can_relinquish(row, ctx.now):
+        if awaiting_checkout(row, ctx.now):
             if ctx.role == "support":
                 focus = {"q": row["id"]} if ctx.data.get("q") else {}
                 offer += form("/offer/relinquish", "", "依本人要求放棄獲配", wait_id=row["id"], **focus)
@@ -157,7 +161,7 @@ def history(ctx, title, account=None):
                 result = "首次寄送失敗" if attempt["kind"] == "offer_mail_failed" else attempt["detail"]
                 offer += (f'<p>獲配通知投遞紀錄：{esc(result)} · {stamp(attempt["at"])}（臺灣） · '
                           f'操作者：{esc(attempt["actor"])}</p>')
-            if failed and can_open_offer(row, ctx.now):
+            if failed and can_resend_offer(row, ctx.now):
                 offer += form("/offer/resend", "", "重送同一封獲配通知", wait_id=row["id"])
         cards.append(
             f'<article id="{esc(row["id"])}"><h3>候補登記編號：{esc(row["id"])}</h3><p>帳號：{esc(row["account"])} · '
