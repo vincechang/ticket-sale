@@ -1,4 +1,5 @@
-from ticketing.web import Problem, command, esc, form, reference, stamp, view
+from ticketing.features.offers import can_open_offer
+from ticketing.web import Problem, command, esc, form, offer_link, reference, stamp, view
 
 
 PUBLIC_ZONES = ("A", "B")
@@ -72,8 +73,9 @@ def register(ctx):
 
 def history(ctx, title, account=None):
     rows = ctx.db.execute(
-        """SELECT w.*, a.at AS offered_at, a.actor AS offered_by
+        """SELECT w.*, a.at AS offered_at, a.actor AS offered_by, m.status AS delivery, m.at AS attempted
            FROM waitlist w LEFT JOIN audit a ON a.ref=w.id AND a.kind='offer'
+           LEFT JOIN mail m ON m.kind='offer' AND m.ref=w.id
            WHERE ? IS NULL OR w.account=? ORDER BY w.created DESC, w.rowid DESC""", (account, account),
     )
     cards = []
@@ -85,8 +87,16 @@ def history(ctx, title, account=None):
         if row["deadline"] is not None:
             offer += (f"<p>獲配付款期限：{stamp(row['deadline'])}（臺灣）。"
                       "獲配僅提供專屬付款機會，不能憑此入場。</p>")
+        if ctx.role == "buyer" and can_open_offer(row, ctx.now):
+            offer += offer_link(row["id"])
+        if ctx.role == "support" and row["delivery"]:
+            failed = row["delivery"] == "failed"
+            status = "寄送失敗（本機信箱暫時無法接收）" if failed else "已寄送"
+            offer += f"<p>獲配通知：{status} · 最後投遞：{stamp(row['attempted'])}（臺灣）</p>"
+            if failed and can_open_offer(row, ctx.now):
+                offer += form("/offer/resend", "", "重送同一封獲配通知", wait_id=row["id"])
         cards.append(
-            f"<article><h3>候補登記編號：{esc(row['id'])}</h3><p>帳號：{esc(row['account'])} · "
+            f'<article id="{esc(row["id"])}"><h3>候補登記編號：{esc(row["id"])}</h3><p>帳號：{esc(row["account"])} · '
             f"{esc(row['zone'])} 區 · 需求 {esc(row['qty'])} 張"
             f" · 狀態：{STATUS[row['status']]} · 登記時間：{stamp(row['created'])}</p>{offer}</article>"
         )
