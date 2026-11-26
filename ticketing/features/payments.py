@@ -60,6 +60,10 @@ def pay(ctx):
     outcome = ctx.data.get("outcome")
     if outcome not in ("success", "failure", "unknown"):
         raise Problem("請選擇有效的模擬付款結果。")
+    if order["status"] == "pending":
+        attempt = latest_payment_attempt(ctx, order_id)
+        if ctx.data.get("attempt", "0") != str(attempt["id"] if attempt else 0):
+            raise Problem("付款紀錄已變更，請從原單重新送付。", 409)
     if outcome == "success":
         settle_paid(ctx, order_id)
     elif not payable(ctx, order):
@@ -80,7 +84,8 @@ def order_payment(ctx, order):
             message = "<p>付款確定失敗，可在原付款期限內回原單重試。</p>"
         fields = ('<label>模擬付款結果 <select name="outcome"><option value="success">成功</option>'
                   '<option value="failure">確定失敗</option><option value="unknown">結果未明</option></select></label>')
-        return message + form("/pay", fields, "送出模擬付款", order_id=order["id"])
+        return message + form("/pay", fields, "送出模擬付款", order_id=order["id"],
+                              attempt=attempt["id"] if attempt else 0)
     if order["status"] == "confirming":
         return "<p>已送出付款，請勿重複付款。可提供訂單號請客服核對。</p>"
     if order["status"] == "expired":

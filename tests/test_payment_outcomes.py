@@ -223,6 +223,24 @@ class PaymentOutcomes(Journey):
         self.post("/pay/resolve", "staff", **second)
         self.assertIn("A 區 · 1 張 · 已付款", visible_text(self.get("/me", "alice")))
 
+    def test_replaying_the_original_payment_form_cannot_restart_a_resolved_attempt(self):
+        order_id, pending = self.hold()
+        original = self.form_fields(pending, "/pay", order_id, "unknown")
+        self.post("/pay", "alice", **original)
+        support = f"/support?q={order_id}"
+        resolve = self.form_fields(self.get(support, "staff"), "/pay/resolve", order_id, "failure")
+        self.post("/pay/resolve", "staff", **resolve)
+
+        self.request("POST", "/pay", "alice", **original)
+        reopened = self.get("/me", "alice")
+        self.assertIn("A 區 · 1 張 · 待付款", visible_text(reopened))
+        self.assertEqual(self.support_order_text(order_id).count("已送付，結果未明"), 1)
+        retry = self.form_fields(reopened, "/pay", order_id, "unknown")
+        self.assertNotEqual(retry, original)
+        confirming = self.post("/pay", "alice", **retry)
+        self.assertIn("A 區 · 1 張 · 付款確認中", visible_text(confirming))
+        self.assertEqual(self.support_order_text(order_id).count("已送付，結果未明"), 2)
+
     def test_requesting_a_refund_neither_releases_paid_capacity_nor_invalidates_the_ticket(self):
         self.configure(capacities=(1, 1))
         order_id, pending = self.hold()
