@@ -1,3 +1,4 @@
+from ticketing.features.reconciliation import claim_released_units, zone_counts
 from ticketing.web import esc, settle, view
 
 
@@ -6,7 +7,7 @@ def allocate_waitlist(ctx):
     if ctx.now >= ctx.cutoff:
         return
     waiting = ctx.db.execute(
-        """SELECT w.id,w.account,w.zone,w.qty FROM waitlist w
+        """SELECT w.id,w.account,w.zone,w.qty,w.price FROM waitlist w
            JOIN zones z ON z.code=w.zone AND z.price=w.price
            WHERE w.status='waiting' ORDER BY w.created,w.rowid"""
     ).fetchall()
@@ -18,12 +19,15 @@ def allocate_waitlist(ctx):
             (min(ctx.now + 3600, ctx.cutoff), entry["id"]),
         )
         ctx.audit("offer", entry["id"], entry["zone"], entry["qty"], actor="system")
+        claim_released_units(ctx, entry["zone"], entry["price"], entry["qty"], wait_id=entry["id"])
 
 
 @view("/support")
+@view("/ops")
 def zone_availability(ctx):
     items = []
     for zone in ctx.db.execute("SELECT code,quota FROM zones ORDER BY code"):
-        available = ctx.free(zone["code"]) if ctx.now < ctx.cutoff else 0
-        items.append(f"<li>{esc(zone['code'])} 區 · 可售配額 {zone['quota']} 張 · 公開可購 {available} 張</li>")
+        code = zone["code"]
+        counts = zone_counts(ctx, code) if ctx.role == "ops" else ""
+        items.append(f"<li>{esc(code)} 區 · 可售配額 {zone['quota']} 張 · 公開可購 {ctx.public_free(code)} 張{counts}</li>")
     return f"<section><h2>票區名額</h2><ul>{''.join(items)}</ul></section>"

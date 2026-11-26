@@ -1,6 +1,7 @@
 from urllib.parse import urlencode
 
-from ticketing.features.payments import latest_payment_attempt, settle_paid
+from ticketing.features.payments import latest_payment_attempt, payment_attempts, settle_paid
+from ticketing.features.reconciliation import audit_release
 from ticketing.web import Problem, command, esc, extra_schema, form, settle, stamp
 
 
@@ -13,11 +14,11 @@ CREATE INDEX IF NOT EXISTS audit_by_ref ON audit(ref);
 @settle(10)
 def expire_unpaid_orders(ctx):
     expired = ctx.db.execute(
-        "SELECT id,zone,qty FROM orders WHERE status='pending' AND deadline<=?", (ctx.now,),
+        "SELECT id,zone,price,qty FROM orders WHERE status='pending' AND deadline<=?", (ctx.now,),
     ).fetchall()
     for order in expired:
         ctx.db.execute("UPDATE orders SET status='expired' WHERE id=?", (order["id"],))
-        ctx.audit("expire", order["id"], order["zone"], order["qty"], "原名額釋回（付款逾期）", actor="system")
+        audit_release(ctx, "expire", order, "原名額釋回（付款逾期）", actor="system")
 
 
 @command("/pay/resolve")
@@ -44,17 +45,17 @@ def resolve_payment(ctx):
 
 
 def support_payment_review(ctx, order):
-    attempt = latest_payment_attempt(ctx, order["id"])
-    note = ""
-    if attempt:
-        note = (f'<p>最近付款紀錄：{esc(attempt["detail"] or "付款成功")} · {stamp(attempt["at"])}（臺灣） · '
-                f'操作者：{esc(attempt["actor"])}</p>')
+    attempts = payment_attempts(ctx, order["id"]).fetchall()
+    note = "".join(
+        f'<p>付款紀錄：{esc(attempt["detail"] or "付款成功")}{"（付款確認中）" if attempt["kind"] == "payment_unknown" else ""}'
+        f' · {stamp(attempt["at"])}（臺灣） · 操作者：{esc(attempt["actor"])}</p>' for attempt in reversed(attempts)
+    )
     if order["status"] == "confirming":
         fields = ('<label>已核對的付款結果 <select name="outcome" required>'
                   '<option value="" disabled selected>請選擇</option><option value="success">查明成功</option>'
                   '<option value="failure">查明未付</option></select></label>')
         note += form("/pay/resolve", fields, "登記核對結果", order_id=order["id"],
-                     attempt=attempt["id"] if attempt else 0)
+                     attempt=attempts[0]["id"] if attempts else 0)
     return note + refund_request_panel(ctx, order)
 
 

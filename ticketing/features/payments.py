@@ -15,12 +15,16 @@ def payable(ctx, order):
     return order["status"] == "pending" and ctx.now < order["deadline"]
 
 
-def latest_payment_attempt(ctx, order_id):
+def payment_attempts(ctx, order_id):
     return ctx.db.execute(
         """SELECT id,kind,at,actor,detail FROM audit
-           WHERE ref=? AND kind IN ('payment_failure','payment_unknown','paid') ORDER BY id DESC LIMIT 1""",
+           WHERE ref=? AND kind IN ('payment_failure','payment_unknown','paid') ORDER BY id DESC""",
         (order_id,),
-    ).fetchone()
+    )
+
+
+def latest_payment_attempt(ctx, order_id):
+    return payment_attempts(ctx, order_id).fetchone()
 
 
 def settle_paid(ctx, order_id):

@@ -1,0 +1,178 @@
+import re
+from html import unescape
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from tests.test_allocation import AllocationJourney
+from tests.test_orders import OrderForm, order_ids, visible_text
+from tests.test_transfers import ticket_links
+from tests.test_waitlist import registration_ids
+
+
+class Reconciliation(AllocationJourney):
+    def lookup(self, query):
+        return self.get("/support?" + urlencode({"q": query}), "staff")
+
+    def follow_record(self, page, ref):
+        for href in re.findall(r'<a href="([^"]+)"', page):
+            url = urlsplit(unescape(href))
+            if url.path == "/support" and parse_qs(url.query).get("q") == [ref]:
+                return self.get(url.geturl(), "staff")
+        self.fail(f"查詢紀錄缺少 {ref} 的客服連結")
+
+    def submit(self, page, actor, path, ref="", **values):
+        forms = re.findall(rf'<form method="post" action="{re.escape(path)}">(.*?)</form>', page, re.S)
+        fields, = (fields for fields in forms if not ref or f'value="{ref}"' in fields)
+        data = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', fields))
+        data.update(values)
+        return self.post(path, actor, **data)
+
+    def assert_zone(self, zone, *, free, waiting=0, demand=0, offered=0, pending=0, confirming=0, sold=0):
+        page = self.get("/ops", "ops")
+        rows = [visible_text(row) for row in re.findall(r"<li>(.*?)</li>", page, re.S)]
+        row = next((row for row in rows if row.startswith(f"{zone} 區 · 可售配額")), "")
+        self.assertTrue(row, f"營運缺少 {zone} 區對帳")
+        for detail in (f"公開可購 {free} 張", f"候補 {waiting} 筆／需求 {demand} 張", f"候補獲配 {offered} 張",
+                       f"待付款 {pending} 張", f"付款確認中 {confirming} 張", f"已售 {sold} 張"):
+            self.assertIn(detail, row)
+        self.assertRegex(visible_text(self.get("/")), rf"{zone} 區 · 含費單價 NT\$[\d,]+ · 可購 {free} 張")
+
+    def test_each_same_second_release_leads_to_its_actual_recipient(self):
+        self.configure(capacities=(2, 0))
+        carol = self.hold("carol", "A", 1)
+        dan = self.hold("dan", "A", 1)
+        alice = self.register("alice", "A", 1)
+        bob = self.register("bob", "A", 1)
+        self.now += 12
+        self.cancel(dan)
+        self.cancel(carol)
+
+        for original, recipient, other in ((dan, alice, bob), (carol, bob, alice)):
+            with self.subTest(original=original):
+                page = self.lookup(original)
+                order = re.search(rf"訂單號 {original}(.*?)</article>", page, re.S)[1]
+                for detail in ("A 區釋回 1 張", "取消時間：12/19 18:00:12", "操作者：staff"):
+                    self.assertIn(detail, visible_text(order))
+                self.assertNotIn(other, order)
+                destination = self.follow_record(order, recipient)
+                self.assertIn("獲配通知：已寄送", self.record(destination, recipient))
+
+    def test_local_mailbox_finds_only_its_registrations_before_checkout(self):
+        self.configure(capacities=(0, 1))
+        alice = self.register("alice", "A", 2)
+        bob = self.register("bob", "A", 1)
+        unrelated_order = self.hold("carol", "B", 1)
+        buyer = visible_text(self.get("/me", "bob"))
+        address = re.search(r"\bbob@[\w.-]+", buyer)
+        self.assertIsNotNone(address, "買家需能提供自己的本機 Email")
+        self.assertIn("本機", visible_text(self.get("/support", "staff")))
+
+        match = self.lookup(address[0].upper())
+        self.assertEqual(registration_ids(match), {bob})
+        record = self.record(match, bob)
+        for detail in ("需求 1 張", "狀態：候補中", "候補登記信：已寄送", "尚無訂單號"):
+            self.assertIn(detail, record)
+        self.assertNotIn(unrelated_order, match)
+        self.assertNotIn(alice, match)
+        for query in ("bob@another.test", "bob", address[0] + ".invalid"):
+            self.assertFalse(registration_ids(self.lookup(query)), query)
+
+    def test_lookup_follows_mail_retries_pending_payment_and_only_the_linked_ticket(self):
+        self.configure(capacities=(1, 1))
+        fields = OrderForm(self.get("/", "bob")).fields
+        fields.update(zone="B", qty=1, name="乙", email="separate@example.test", phone="0912345678")
+        separate = self.post("/order", "bob", **fields)
+        other_order, = order_ids(separate)
+        other_ticket, = ticket_links(self.submit(separate, "bob", "/pay", other_order, outcome="success"))
+        original = self.hold("carol", "A", 1)
+        skipped = self.register("alice", "A", 2)
+        wait = self.register("bob", "A", 1)
+        self.submit(self.get("/ops", "ops"), "ops", "/demo/offer-mail")
+        self.now += 10
+        self.cancel(original)
+        offered = self.lookup("bob@example.test")
+        self.assertIn("獲配通知：寄送失敗", self.record(offered, wait))
+        self.now += 20
+        resent = self.submit(offered, "staff", "/offer/resend", wait)
+        history = self.record(resent, wait)
+        for detail in ("首次寄送失敗", "12/19 18:00:10", "已重送原獲配通知", "12/19 18:00:30", "操作者：staff"):
+            self.assertIn(detail, history)
+        self.assertNotIn(other_ticket, resent)
+        self.assertNotIn(skipped, resent)
+
+        buyer = self.get("/me", "bob")
+        link = re.search(r'<a href="([^"]+)">開啟專屬獲配入口', buyer)[1]
+        checkout = self.get(unescape(link), "bob")
+        contact = "Show+family@example.test"
+        pending = self.submit(checkout, "bob", "/offer/checkout", wait, name="乙", email=contact, phone="0912345678")
+        order, = order_ids(pending) - {other_order}
+        self.assertIn("待付款", visible_text(self.follow_record(self.lookup(wait), order)))
+        self.submit(pending, "bob", "/pay", order, outcome="failure")
+        self.now += 60
+        self.submit(self.get("/me", "bob"), "bob", "/pay", order, outcome="unknown")
+        record = self.lookup(contact)
+        self.assertIn("付款確認中", visible_text(record))
+        self.assertNotRegex(visible_text(record), r"\bT-[\w-]+")
+        self.now += 60
+        self.submit(record, "staff", "/pay/resolve", order, outcome="success")
+        ticket, = ticket_links(self.get("/me", "bob")).keys() - {other_ticket}
+
+        for query in (order.lower(), contact.upper(), "bob@example.test", wait):
+            page = self.lookup(query)
+            self.assertEqual(registration_ids(page), {wait})
+            self.assertEqual(order_ids(page), {order})
+            self.assertEqual(set(re.findall(r"\bT-[\w-]+", visible_text(page))), {ticket})
+            for detail in ("候補登記信：已寄送", "首次寄送失敗", "已重送原獲配通知", "付款確定失敗",
+                           "已送付，結果未明", "付款成功", "電子票通知：已寄送"):
+                self.assertIn(detail, visible_text(page))
+
+    def test_zones_reconcile_the_same_two_places_from_waiting_through_late_confirmation(self):
+        self.configure(capacities=(2, 2))
+        original = self.hold("carol", "A", 2)
+        self.hold("dan", "B", 1)
+        wait = self.register("bob", "A", 2)
+        self.assert_zone("A", free=0, waiting=1, demand=2, pending=2)
+        self.assert_zone("B", free=1, pending=1)
+
+        self.cancel(original)
+        self.assert_zone("A", free=0, offered=2)
+        buyer = self.get("/me", "bob")
+        link = re.search(r'<a href="([^"]+)">開啟專屬獲配入口', buyer)[1]
+        checkout = self.get(unescape(link), "bob")
+        pending = self.submit(checkout, "bob", "/offer/checkout", wait,
+                              name="乙", email="pair@example.test", phone="0912345678")
+        order, = order_ids(pending)
+        self.assert_zone("A", free=0, pending=2)
+        self.submit(pending, "bob", "/pay", order, outcome="unknown")
+        self.now += 3600
+        self.assert_zone("A", free=0, confirming=2)
+        self.assert_zone("B", free=2)
+        self.now += 3600  # At the sales cutoff, B's unoccupied units are no longer publicly sellable.
+        self.assert_zone("A", free=0, confirming=2)
+        self.assert_zone("B", free=0)
+
+        self.submit(self.lookup(order), "staff", "/pay/resolve", order, outcome="success")
+        self.assert_zone("A", free=0, sold=2)
+        tickets = set(ticket_links(self.get("/me", "bob")))
+        self.assertEqual(len(tickets), 2)
+        self.assertEqual(set(re.findall(r"\bT-[\w-]+", visible_text(self.lookup(order)))), tickets)
+
+    def test_verified_nonpayment_reallocates_only_the_second_release_of_the_same_place(self):
+        self.configure(capacities=(1, 1))
+        first = self.hold("carol", "A", 1)
+        self.cancel(first)
+        self.assertIn("尚未再分配 1 張", visible_text(self.lookup(first)))
+        second = self.hold("dan", "A", 1)
+        wait = self.register("alice", "A", 1)
+        self.submit(self.get("/me", "dan"), "dan", "/pay", second, outcome="unknown")
+        self.now += 600
+        self.assert_zone("A", free=0, waiting=1, demand=1, confirming=1)
+        self.submit(self.lookup(second), "staff", "/pay/resolve", second, outcome="failure")
+        self.assert_zone("A", free=0, offered=1)
+
+        old = self.lookup(first)
+        self.assertIn("公開購票承接 1 張", visible_text(old))
+        self.assertNotIn(wait, old)
+        released = self.lookup(second)
+        for detail in ("釋回時間：12/19 18:10:00", "操作者：system", "A 區釋回 1 張"):
+            self.assertIn(detail, visible_text(released))
+        self.assertIn("獲配通知：已寄送", self.record(self.follow_record(released, wait), wait))
