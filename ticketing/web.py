@@ -246,7 +246,8 @@ class Application:
             db = self.connect()
             db.execute("BEGIN IMMEDIATE")
             cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
-            ctx = Context(db, actor, data, int(self.clock()) + cfg["offset"], cfg["cutoff"])
+            request_time = int(self.clock())
+            ctx = Context(db, actor, data, request_time + cfg["offset"], cfg["cutoff"])
             run_maintenance(ctx)
             db.execute("SAVEPOINT request")
             try:
@@ -263,7 +264,7 @@ class Application:
                         raise Problem("找不到此操作。", 404)
                     command_at = ctx.now
                     cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
-                    ctx.now, ctx.cutoff = int(self.clock()) + cfg["offset"], cfg["cutoff"]
+                    ctx.now, ctx.cutoff = request_time + cfg["offset"], cfg["cutoff"]
                     run_maintenance(ctx, not_before=command_at)
                     headers.append(("Location", location))
                     body, status = "", 303
