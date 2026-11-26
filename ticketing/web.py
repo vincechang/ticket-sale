@@ -196,6 +196,8 @@ class Application:
                         location = commands[path](ctx) or "/me"
                     else:
                         raise Problem("找不到此操作。", 404)
+                    cfg = db.execute("SELECT cutoff,offset FROM config").fetchone()
+                    ctx.now, ctx.cutoff = int(self.clock()) + cfg["offset"], cfg["cutoff"]
                     for fn in hooks:
                         fn(ctx)
                     headers.append(("Location", location))
