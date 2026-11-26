@@ -1,15 +1,8 @@
 import re
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from html import unescape
 from html.parser import HTMLParser
-from http.client import HTTPConnection
-from threading import Barrier
-from urllib.parse import urlencode
-from wsgiref.simple_server import make_server
 
 from tests.journey import Journey
-from ticketing.__main__ import LocalServer
 
 
 def visible_text(page):
@@ -48,31 +41,6 @@ class PublicOrders(Journey):
         fields.update(changes)
         return fields
 
-    def submit_together(self, submissions):
-        gate = Barrier(len(submissions), timeout=10)
-
-        def simultaneous_requests(environ, start_response):
-            # Release both HTTP handlers into the real application at the same time.
-            gate.wait()
-            return self.app(environ, start_response)
-
-        with make_server("127.0.0.1", 0, simultaneous_requests, server_class=LocalServer) as server:
-            def send(submission):
-                actor, fields = submission
-                with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=15)) as client:
-                    client.request("POST", "/order", urlencode(fields), {
-                        "Cookie": f"demo_actor={actor}", "Content-Type": "application/x-www-form-urlencoded",
-                    })
-                    response = client.getresponse()
-                    return response.status, response.getheader("Location"), response.read().decode()
-
-            with ThreadPoolExecutor(max_workers=len(submissions) + 1) as workers:
-                workers.submit(server.serve_forever, 0.02)
-                try:
-                    return list(workers.map(send, submissions))
-                finally:
-                    server.shutdown()
-
     def test_event_shows_poster_admission_and_both_zones_even_when_sold_out(self):
         self.configure(capacities=(0, 2), reserves=(8, 9))
         page = self.get("/")
@@ -105,12 +73,12 @@ class PublicOrders(Journey):
 
     def test_last_ticket_is_held_by_exactly_one_of_two_simultaneous_buyers(self):
         self.configure(capacities=(1, 0))
-        attempts = [(actor, self.intent(actor)) for actor in ("alice", "bob")]
+        attempts = [("/order", actor, self.intent(actor)) for actor in ("alice", "bob")]
         self.assertIn("A 區 · 含費單價 NT$1,800 · 可購 1 張", visible_text(self.get("/")))
 
         responses = self.submit_together(attempts)
         self.assertCountEqual([status for status, _, _ in responses], [303, 409])
-        for (actor, _), (status, _, body) in zip(attempts, responses):
+        for (_, actor, _), (status, _, body) in zip(attempts, responses):
             account = self.get("/me", actor)
             if status == 303:
                 self.assertEqual(len(order_ids(account)), 1)
@@ -127,7 +95,7 @@ class PublicOrders(Journey):
         fresh = self.intent("alice")
         self.assertNotEqual(intent["request_key"], fresh["request_key"])
 
-        responses = self.submit_together([("alice", intent), ("alice", intent)])
+        responses = self.submit_together([("/order", "alice", intent), ("/order", "alice", intent)])
         self.assertEqual([status for status, _, _ in responses], [303, 303])
         original_location = responses[0][1]
         self.assertEqual(responses[1][1], original_location)

@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS released_units(
  CHECK(wait_id IS NULL OR order_id IS NULL));
 CREATE INDEX IF NOT EXISTS unclaimed_releases ON released_units(price,id)
  WHERE wait_id IS NULL AND order_id IS NULL;
+CREATE INDEX IF NOT EXISTS units_by_release ON released_units(release_id);
+CREATE INDEX IF NOT EXISTS mail_by_ref ON mail(ref,kind);
 """)
 
 

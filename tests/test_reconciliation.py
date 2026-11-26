@@ -34,7 +34,9 @@ class Reconciliation(AllocationJourney):
         for detail in (f"公開可購 {free} 張", f"候補 {waiting} 筆／需求 {demand} 張", f"候補獲配 {offered} 張",
                        f"待付款 {pending} 張", f"付款確認中 {confirming} 張", f"已售 {sold} 張"):
             self.assertIn(detail, row)
-        self.assertRegex(visible_text(self.get("/")), rf"{zone} 區 · 含費單價 NT\$[\d,]+ · 可購 {free} 張")
+        prices = re.findall(rf"<li>{zone} 區 · (?:另批核定)?含費單價 NT\$[\d,]+ · 可購 (\d+) 張", self.get("/"))
+        self.assertTrue(prices, "首頁沒有列出此區的核定價格")
+        self.assertEqual(sum(map(int, prices)), free)
 
     def test_each_same_second_release_leads_to_its_actual_recipient(self):
         self.configure(capacities=(2, 0))
@@ -58,13 +60,15 @@ class Reconciliation(AllocationJourney):
 
     def test_local_mailbox_finds_only_its_registrations_before_checkout(self):
         self.configure(capacities=(0, 1))
+        directory = visible_text(self.get("/support", "staff"))
+        for actor in ("alice", "bob", "carol", "dan"):
+            self.assertIn(f"{actor}@example.test", directory)
         alice = self.register("alice", "A", 2)
         bob = self.register("bob", "A", 1)
         unrelated_order = self.hold("carol", "B", 1)
         buyer = visible_text(self.get("/me", "bob"))
         address = re.search(r"\bbob@[\w.-]+", buyer)
         self.assertIsNotNone(address, "買家需能提供自己的本機 Email")
-        self.assertIn("本機", visible_text(self.get("/support", "staff")))
 
         match = self.lookup(address[0].upper())
         self.assertEqual(registration_ids(match), {bob})
@@ -176,3 +180,39 @@ class Reconciliation(AllocationJourney):
         for detail in ("釋回時間：12/19 18:10:00", "操作者：system", "A 區釋回 1 張"):
             self.assertIn(detail, visible_text(released))
         self.assertIn("獲配通知：已寄送", self.record(self.follow_record(released, wait), wait))
+
+    def test_each_relinquished_or_expired_registration_keeps_the_link_to_its_successor(self):
+        self.configure(capacities=(1, 1))
+        original = self.hold("carol", "A", 1)
+        unrelated = self.hold("carol", "B", 1)
+        alice = self.register("alice", "A", 1)
+        bob = self.register("bob", "A", 1)
+        dan = self.register("dan", "A", 1)
+        self.cancel(original)
+        first = self.follow_record(self.lookup(original), alice)
+        receipt = self.submit(first, "staff", "/offer/relinquish", alice)
+        second = self.follow_record(self.lookup(alice), bob)
+        self.assertIn("獲配通知：已寄送", self.record(second, bob))
+        self.assertNotIn(unrelated, receipt)
+
+        self.now += 3600
+        expired = self.lookup(bob)
+        self.assertIn("獲配逾期未結帳", self.record(expired, bob))
+        last = self.follow_record(expired, dan)
+        self.assertEqual(registration_ids(last), {dan})
+        self.assertIn("獲配通知：已寄送", self.record(last, dan))
+
+    def test_zone_totals_span_approved_prices_but_only_until_the_public_cutoff(self):
+        self.configure(capacities=(1, 1))
+        original = self.hold("carol", "A", 1)
+        self.register("alice", "A", 1)
+        self.submit(self.get("/ops", "ops"), "ops", "/ops/capacity",
+                    source="increase", zone="A", price=1450, qty=2)
+        self.assert_zone("A", free=2, waiting=1, demand=1, pending=1)
+        option = re.search(r'<option value="([^"]+)">A 區 · 另批核定 NT\$1,450', self.get("/", "bob"))[1]
+        other_price = self.hold("bob", option, 1)
+        self.submit(self.get("/me", "bob"), "bob", "/pay", other_price, outcome="success")
+        self.cancel(original)
+        self.assert_zone("A", free=1, offered=1, sold=1)
+        self.now += 7200
+        self.assert_zone("A", free=0, sold=1)

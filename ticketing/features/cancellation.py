@@ -6,7 +6,7 @@ from ticketing.features.reconciliation import (
     MATCHING_CASES, audit_release, mail_receipt, release_destinations, search_params, support_link,
 )
 from ticketing.features.transfers import support_order_tools
-from ticketing.web import Problem, command, esc, form, stamp, view
+from ticketing.web import BUYER_EMAILS, Problem, command, esc, form, stamp, view
 
 
 def can_cancel(order, now):
@@ -36,6 +36,9 @@ def support_orders(ctx):
               f'<label>訂單號、候補登記編號或 Email <input type="search" name="q" value="{esc(params["q"])}"></label>'
               '<button>查詢訂單與候補</button></form>'
               '<p>訂單可用聯絡 Email；尚未結帳的候補可用個人頁上的本機 Email（買家帳號@example.test）。</p>')
+    if not params["q"]:
+        addresses = "、".join(esc(email) for email in BUYER_EMAILS.values())
+        search += f"<details><summary>本機測試買家的 Email</summary><p>{addresses}</p></details>"
     orders = ctx.db.execute(
         MATCHING_CASES + """
            SELECT o.id,o.zone,o.qty,o.name,o.email,o.phone,o.status,o.created,o.deadline,w.id AS wait_id,
