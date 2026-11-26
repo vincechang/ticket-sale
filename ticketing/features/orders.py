@@ -47,26 +47,34 @@ def event(ctx):
     listings = []
     choices = []
     most_available = 0
-    for zone in ctx.db.execute("SELECT code,price FROM zones ORDER BY code"):
-        available = ctx.public_free(zone["code"])
+    has_other_price = False
+    for option in ctx.sale_options():
+        code, price = option["zone"], option["price"]
+        available = ctx.public_free(code, price)
+        batch = "" if option["choice"] == code else "另批核定"
         availability = f"可購 {available} 張"
         if not selling:
             availability += "（已停售）"
         elif not available:
             availability += "（售罄）"
-        listings.append(f'<li>{esc(zone["code"])} 區 · 含費單價 NT${zone["price"]:,} · '
+        listings.append(f'<li>{esc(code)} 區 · {batch}含費單價 NT${price:,} · '
                         f'{availability}</li>')
         if available:
-            choices.append(f'<option value="{esc(zone["code"])}">{esc(zone["code"])} 區 · '
-                           f'NT${zone["price"]:,}／張 · 可購 {available} 張</option>')
+            label = f"{batch} " if batch else ""
+            if batch:
+                has_other_price = True
+            choices.append(f'<option value="{esc(option["choice"])}">{esc(code)} 區 · '
+                           f'{label}NT${price:,}／張 · 可購 {available} 張</option>')
             most_available = max(most_available, available)
     purchase = ""
     if ctx.role == "buyer":
         remaining = ctx.remaining(ctx.actor)
         purchase = f"<p>本場剩餘購買額度：{remaining} 張。</p>"
         if choices and remaining > 0:
+            if has_other_price:
+                choices.insert(0, '<option value="" disabled selected>請選擇票區與單價</option>')
             quantities = "".join(f"<option>{qty}</option>" for qty in range(1, min(remaining, most_available) + 1))
-            fields = (f'<label>票區 <select name="zone">{"".join(choices)}</select></label>'
+            fields = (f'<label>票區與單價 <select name="zone" required>{"".join(choices)}</select></label>'
                       f'<label>張數 <select name="qty">{quantities}</select></label>')
             purchase += form("/order", fields + CONTACT_FIELDS, "成立待付款訂單", request_key=secrets.token_urlsafe(18))
     elif ctx.role == "guest":
@@ -92,17 +100,17 @@ def create_order(ctx):
         return f'/me#{existing["id"]}'
     if ctx.now >= ctx.cutoff:
         raise Problem("本場已停售。", 409)
-    zone = ctx.data.get("zone", "")
+    listing = ctx.sale_option(ctx.data.get("zone", ""))
+    zone, price = listing["zone"], listing["price"]
     if ctx.data.get("qty") not in ("1", "2"):
         raise Problem("每筆訂單請選擇同一票區的 1 或 2 張。")
     qty = int(ctx.data["qty"])
-    if qty > ctx.free(zone):
+    if qty > ctx.free(zone, price):
         raise Problem("這個票區的可購張數不足，請重新查看活動頁。", 409)
     if qty > ctx.remaining(ctx.actor):
         raise Problem("超過下單帳號本場的剩餘購買額度。", 409)
-    listing = ctx.db.execute("SELECT price FROM zones WHERE code=?", (zone,)).fetchone()
-    order_id = create_pending_order(ctx, zone, qty, listing["price"], min(ctx.now + 600, ctx.cutoff), key)
-    claim_released_units(ctx, zone, listing["price"], qty, order_id=order_id)
+    order_id = create_pending_order(ctx, zone, qty, price, min(ctx.now + 600, ctx.cutoff), key)
+    claim_released_units(ctx, zone, price, qty, order_id=order_id)
     return f"/me#{order_id}"
 
 
