@@ -52,10 +52,10 @@ def support_link(ref):
 
 
 def mail_receipt(ctx, ref, kind, label):
-    rows = ctx.db.execute("SELECT account,status,at FROM mail WHERE ref=? AND kind=? ORDER BY id", (ref, kind))
+    rows = ctx.db.execute("SELECT recipient,status,at FROM mail WHERE ref=? AND kind=? ORDER BY id", (ref, kind))
     return "".join(
         f'<p>{label}：{"已寄送" if row["status"] == "sent" else "寄送失敗"} · '
-        f'本機 Email：{esc(BUYER_EMAILS[row["account"]])} · {stamp(row["at"])}（臺灣）</p>' for row in rows
+        f'收件 Email：{esc(row["recipient"])} · {stamp(row["at"])}（臺灣）</p>' for row in rows
     )
 
 

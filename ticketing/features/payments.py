@@ -44,7 +44,7 @@ def settle_paid(ctx, order_id):
                        (ticket_id, order_id, order["account"], secrets.token_urlsafe(18)))
     ctx.mail(order["account"], "ticket", order_id,
              f'電子票通知：{order["zone"]} 區 · {order["qty"]} 張 · 票號：{"、".join(ticket_ids)}。'
-             '請點選訂單號，從原單分別開啟入場碼。')
+             '持票人可從個人頁開啟入場碼。', recipient=order["email"])
     ctx.audit("paid", order_id, order["zone"], order["qty"])
 
 

@@ -151,9 +151,10 @@ class Context:
         return self.db.execute("INSERT INTO audit(kind,ref,actor,zone,qty,at,detail) VALUES(?,?,?,?,?,?,?)",
                                (kind, ref, self.actor if actor is None else actor, zone, qty, self.now, detail)).lastrowid
 
-    def mail(self, account, kind, ref, body, status="sent"):
-        return self.db.execute("INSERT INTO mail(account,kind,ref,body,status,at) VALUES(?,?,?,?,?,?)",
-                               (account, kind, ref, body, status, self.now)).lastrowid
+    def mail(self, account, kind, ref, body, status="sent", *, recipient=None):
+        address = BUYER_EMAILS[account] if recipient is None else recipient
+        return self.db.execute("INSERT INTO mail(account,recipient,kind,ref,body,status,at) VALUES(?,?,?,?,?,?,?)",
+                               (account, address, kind, ref, body, status, self.now)).lastrowid
 
 
 SCHEMA = """
@@ -168,7 +169,7 @@ CREATE TABLE IF NOT EXISTS waitlist(
  price INTEGER NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, deadline INTEGER, order_id TEXT REFERENCES orders(id));
 CREATE UNIQUE INDEX IF NOT EXISTS active_waitlist ON waitlist(account) WHERE status IN ('waiting','offered');
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,ref TEXT NOT NULL,actor TEXT NOT NULL,zone TEXT NOT NULL,qty INTEGER NOT NULL,at INTEGER NOT NULL,detail TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY,account TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mail(id INTEGER PRIMARY KEY,account TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL,recipient TEXT);
 """
 
 
@@ -182,6 +183,11 @@ class Application:
         try:
             db.executescript(SCHEMA + "\n" + "\n".join(extra_schema))
             db.execute("BEGIN IMMEDIATE")
+            if "recipient" not in {column["name"] for column in db.execute("PRAGMA table_info(mail)")}:
+                db.execute("ALTER TABLE mail ADD COLUMN recipient TEXT")
+            # Earlier versions delivered to the account, regardless of the order contact.
+            db.executemany("UPDATE mail SET recipient=? WHERE recipient IS NULL AND account=?",
+                           [(email, account) for account, email in BUYER_EMAILS.items()])
             db.execute("INSERT OR IGNORE INTO config(singleton,cutoff) VALUES(1,?)",
                        (int(clock()) + 86400 if cutoff is None else cutoff,))
             for i, (zone, price) in enumerate((("A", 1800), ("B", 1200))):
@@ -297,12 +303,13 @@ def layout(ctx, title, body):
 
 @view("/me")
 def inbox(ctx):
-    rows = ctx.db.execute("SELECT * FROM mail WHERE account=? AND status='sent' ORDER BY id DESC", (ctx.actor,))
+    rows = ctx.db.execute("SELECT * FROM mail WHERE recipient=? COLLATE NOCASE AND status='sent' ORDER BY id DESC",
+                          (BUYER_EMAILS[ctx.actor],))
     messages = []
     for row in rows:
         ref = esc(row["ref"])
         body = esc(row["body"])
-        if row["kind"] == "ticket":
+        if row["kind"] == "ticket" and row["account"] == ctx.actor:
             ref = f'<a href="/me#{ref}">{ref}</a>'
         elif row["kind"] == "offer":
             body += " " + offer_link(row["ref"])

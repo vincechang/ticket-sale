@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from tests.test_allocation import AllocationJourney
 from tests.test_orders import OrderForm, order_ids, visible_text
 from tests.test_transfers import ticket_links
-from tests.test_waitlist import registration_ids
+from tests.test_waitlist import inbox, registration_ids
 
 
 class Reconciliation(AllocationJourney):
@@ -22,7 +22,8 @@ class Reconciliation(AllocationJourney):
     def submit(self, page, actor, path, ref="", **values):
         forms = re.findall(rf'<form method="post" action="{re.escape(path)}">(.*?)</form>', page, re.S)
         fields, = (fields for fields in forms if not ref or f'value="{ref}"' in fields)
-        data = dict(re.findall(r'<input\b[^>]*name="([^"]+)" value="([^"]*)"', fields))
+        data = {name: unescape(value) for name, value in
+                re.findall(r'<input\b[^>]*name="([^"]+)"[^>]*\bvalue="([^"]*)"', fields)}
         data.update(values)
         return self.post(path, actor, **data)
 
@@ -110,6 +111,41 @@ class Reconciliation(AllocationJourney):
         self.assertNotIn(alice, match)
         for query in ("bob@another.test", "bob", address[0] + ".invalid"):
             self.assertFalse(registration_ids(self.lookup(query)), query)
+
+    def test_ticket_notice_uses_the_contact_at_payment_and_never_grants_order_or_ticket_access(self):
+        for address, mailbox in (("Bob@Example.Test", "bob"), ("group+show@family.test", None)):
+            with self.subTest(address=address):
+                self.configure()
+                order = self.hold("alice", "A", 1)
+                buyer = self.get("/me", "alice")
+                if mailbox:
+                    self.submit(buyer, "alice", "/pay", order, outcome="unknown")
+                self.submit(self.lookup(order), "staff", "/order/contact", order, email=address)
+                if mailbox:
+                    self.submit(self.lookup(order), "staff", "/pay/resolve", order, outcome="success")
+                else:
+                    self.submit(buyer, "alice", "/pay", order, outcome="success")
+                paid = self.get("/me", "alice")
+                ticket, = ticket_links(paid)
+                link = ticket_links(paid)[ticket]
+                self.assertIn("持票帳號：alice", self.get(link, "alice"))
+
+                for actor in ("alice", "bob", "carol", "dan"):
+                    page = self.get("/me", actor)
+                    self.assertEqual(inbox(page).count("電子票通知"), int(actor == mailbox), actor)
+                    if actor == mailbox:
+                        self.assertIn(order, inbox(page))
+                        self.assertIn(ticket, inbox(page))
+                        self.assertNotIn(f'href="/me#{order}"', inbox(page))
+                        self.assertNotIn(f'<article id="{order}">', page)
+                        self.assertFalse(ticket_links(page))
+                        self.assertEqual(self.request("GET", link, actor)[0], 404)
+
+                corrected = self.submit(self.lookup(order), "staff", "/order/contact", order, email="carol@example.test")
+                receipt = re.search(r"<p>電子票通知：([^<]+)</p>", corrected)[1]
+                self.assertIn(address, receipt)
+                self.assertNotIn("carol@example.test", receipt)
+                self.assertNotIn("電子票通知", inbox(self.get("/me", "carol")))
 
     def test_lookup_follows_mail_retries_pending_payment_and_only_the_linked_ticket(self):
         self.configure(capacities=(1, 1))

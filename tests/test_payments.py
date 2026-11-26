@@ -12,7 +12,7 @@ class PaidOrders(Journey):
     def order_form(self, page, zone, qty):
         fields = OrderForm(page).fields
         self.assertTrue(fields.get("request_key"))
-        fields.update(zone=zone, qty=qty, name="購票人", email="buyer@example.test", phone="0912345678")
+        fields.update(zone=zone, qty=qty, name="購票人", email="alice@example.test", phone="0912345678")
         return fields
 
     def order_card(self, page, order_id):
