@@ -16,11 +16,15 @@ CREATE INDEX IF NOT EXISTS mail_by_ref ON mail(ref,kind);
 
 
 MATCHING_CASES = """
-WITH matches(wait_id,order_id) AS (
- SELECT w.id,w.order_id FROM waitlist w LEFT JOIN orders o ON o.id=w.order_id
- WHERE :q='' OR :q COLLATE NOCASE IN (w.id,w.order_id,o.email) OR w.account=:mailbox
+WITH matching_refs(ref) AS (
+ SELECT id FROM orders WHERE :q='' OR :q COLLATE NOCASE IN (id,email) OR account=:mailbox
+ UNION ALL SELECT id FROM waitlist WHERE :q='' OR id=:q COLLATE NOCASE OR account=:mailbox
+ UNION ALL SELECT ref FROM mail WHERE recipient=:q COLLATE NOCASE
+ UNION ALL SELECT order_id FROM tickets WHERE holder=:mailbox
+), matches(wait_id,order_id) AS (
+ SELECT id,order_id FROM waitlist WHERE id IN matching_refs OR order_id IN matching_refs
  UNION ALL
- SELECT NULL,id FROM orders WHERE :q='' OR :q COLLATE NOCASE IN (id,email)
+ SELECT NULL,id FROM orders WHERE id IN matching_refs
 )
 """
 

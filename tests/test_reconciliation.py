@@ -147,6 +147,35 @@ class Reconciliation(AllocationJourney):
                 self.assertNotIn("carol@example.test", receipt)
                 self.assertNotIn("電子票通知", inbox(self.get("/me", "carol")))
 
+    def test_exact_email_lookup_distinguishes_recipient_contact_buyer_and_transferred_holder(self):
+        notified = "concert+group@family.test"
+        current = "current@family.test"
+        fields = self.order_fields("alice", "A", 1)
+        pending = self.post("/order", "alice", **dict(fields, email=notified))
+        first, = order_ids(pending)
+        paid = self.submit(pending, "alice", "/pay", first, outcome="success")
+        ticket, = ticket_links(paid)
+        corrected = self.submit(self.lookup(first), "staff", "/order/contact", first, email=current)
+        self.submit(corrected, "staff", "/ticket/transfer", ticket, recipient="bob", verified="yes")
+
+        fields = self.order_fields("alice", "B", 1)
+        second, = order_ids(self.post("/order", "alice", **dict(fields, email="other@family.test"))) - {first}
+        paid = self.submit(self.get("/me", "alice"), "alice", "/pay", second, outcome="success")
+        second_ticket, = ticket_links(paid)
+        self.hold("carol", "A", 1)
+        for address, expected in ((notified.upper(), {first}), (current.upper(), {first}),
+                                  ("ALICE@example.test", {first, second}), ("bob@example.test", {first}),
+                                  ("other@family.test", {second}), ("family.test", set())):
+            with self.subTest(address=address):
+                result = self.lookup(address)
+                self.assertEqual(order_ids(result), expected)
+                for ref, own_ticket, unrelated in ((first, ticket, second_ticket), (second, second_ticket, ticket)):
+                    if ref in expected:
+                        card = re.search(rf'<article id="{ref}">(.*?)</article>', result, re.S)[1]
+                        self.assertIn(own_ticket, card)
+                        self.assertNotIn(unrelated, card)
+                        self.assertIn("下單帳號：alice", visible_text(card))
+
     def test_lookup_follows_mail_retries_pending_payment_and_only_the_linked_ticket(self):
         self.configure(capacities=(1, 1))
         fields = OrderForm(self.get("/", "bob")).fields
@@ -187,7 +216,8 @@ class Reconciliation(AllocationJourney):
         self.submit(record, "staff", "/pay/resolve", order, outcome="success")
         ticket, = ticket_links(self.get("/me", "bob")).keys() - {other_ticket}
 
-        for query in (order.lower(), contact.upper(), "bob@example.test", wait):
+        self.assertEqual(order_ids(self.lookup("bob@example.test")), {order, other_order})
+        for query in (order.lower(), contact.upper(), wait):
             page = self.lookup(query)
             self.assertEqual(registration_ids(page), {wait})
             self.assertEqual(order_ids(page), {order})

@@ -35,13 +35,13 @@ def support_orders(ctx):
     search = ('<form method="get" action="/support">'
               f'<label>訂單號、候補登記編號或 Email <input type="search" name="q" value="{esc(params["q"])}"></label>'
               '<button>查詢訂單與候補</button></form>'
-              '<p>訂單可用聯絡 Email；尚未結帳的候補可用個人頁上的本機 Email（買家帳號@example.test）。</p>')
+              '<p>可用訂單聯絡或通知收件 Email 查詢，也可用下單帳號、候補者或持票人的本機 Email。</p>')
     if not params["q"]:
         addresses = "、".join(esc(email) for email in BUYER_EMAILS.values())
         search += f"<details><summary>本機測試買家的 Email</summary><p>{addresses}</p></details>"
     orders = ctx.db.execute(
         MATCHING_CASES + """
-           SELECT o.id,o.zone,o.qty,o.name,o.email,o.phone,o.status,o.created,o.deadline,w.id AS wait_id,
+           SELECT o.id,o.account,o.zone,o.qty,o.name,o.email,o.phone,o.status,o.created,o.deadline,w.id AS wait_id,
                   a.id AS release_id,a.at AS released_at,a.kind,a.actor,
                    a.zone AS released_zone,a.qty AS released_qty,a.detail
            FROM orders o LEFT JOIN audit a ON a.ref=o.id AND a.kind IN ('cancel','expire')
@@ -65,6 +65,7 @@ def support_orders(ctx):
         cards.append(
             f'<article id="{esc(order["id"])}"><h3>訂單號 {esc(order["id"])}</h3>{origin}<p>{esc(order["zone"])} 區 · '
             f'{esc(order["qty"])} 張 · {ORDER_STATUS[order["status"]]} · '
+            f'下單帳號：{esc(order["account"])}（{esc(BUYER_EMAILS[order["account"]])}） · '
             f'聯絡 Email：{esc(order["email"])}</p><p>成立時間：{stamp(order["created"])}（臺灣） · '
             f'付款期限：{stamp(order["deadline"])}（臺灣）</p>'
             f'{support_payment_review(ctx, order)}{receipt}{action}{support_order_tools(ctx, order)}</article>'
