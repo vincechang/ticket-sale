@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-26T19:15:43Z",
+  "title": "Design System: 展演廳售票",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "neutral", "displayName": "正文墨綠",
+        "tonalRamp": ["oklch(15% .013 177)", "oklch(27% .031 177)", "oklch(39% .045 177)", "oklch(51% .045 177)", "oklch(63% .045 177)", "oklch(75% .036 177)", "oklch(86% .025 177)", "oklch(95% .011 177)"]
+      },
+      "pine": {
+        "role": "primary", "displayName": "松綠油墨",
+        "tonalRamp": ["oklch(15% .015 180)", "oklch(27% .036 180)", "oklch(39% .052 180)", "oklch(51% .052 180)", "oklch(63% .052 180)", "oklch(75% .041 180)", "oklch(86% .028 180)", "oklch(95% .013 180)"]
+      },
+      "pine-hover": {
+        "role": "primary", "displayName": "深松綠",
+        "tonalRamp": ["oklch(15% .013 179)", "oklch(27% .031 179)", "oklch(39% .045 179)", "oklch(51% .045 179)", "oklch(63% .045 179)", "oklch(75% .036 179)", "oklch(86% .025 179)", "oklch(95% .011 179)"]
+      },
+      "paper": {
+        "role": "neutral", "displayName": "暖白紙面",
+        "tonalRamp": ["oklch(15% .002 122)", "oklch(27% .006 122)", "oklch(39% .008 122)", "oklch(51% .008 122)", "oklch(63% .008 122)", "oklch(75% .007 122)", "oklch(86% .004 122)", "oklch(95% .002 122)"]
+      },
+      "leaf": {
+        "role": "secondary", "displayName": "淺綠對頁",
+        "tonalRamp": ["oklch(15% .008 140)", "oklch(27% .018 140)", "oklch(39% .025 140)", "oklch(51% .025 140)", "oklch(63% .025 140)", "oklch(75% .020 140)", "oklch(86% .014 140)", "oklch(95% .006 140)"]
+      },
+      "line": {
+        "role": "neutral", "displayName": "分隔線",
+        "tonalRamp": ["oklch(15% .009 149)", "oklch(27% .021 149)", "oklch(39% .030 149)", "oklch(51% .030 149)", "oklch(63% .030 149)", "oklch(75% .024 149)", "oklch(86% .016 149)", "oklch(95% .007 149)"]
+      },
+      "muted": {
+        "role": "neutral", "displayName": "說明灰綠",
+        "tonalRamp": ["oklch(15% .010 163)", "oklch(27% .024 163)", "oklch(39% .035 163)", "oklch(51% .035 163)", "oklch(63% .035 163)", "oklch(75% .028 163)", "oklch(86% .019 163)", "oklch(95% .009 163)"]
+      },
+      "alert": {
+        "role": "tertiary", "displayName": "狀態磚紅",
+        "tonalRamp": ["oklch(15% .039 38)", "oklch(27% .090 38)", "oklch(39% .129 38)", "oklch(51% .129 38)", "oklch(63% .129 38)", "oklch(75% .103 38)", "oklch(86% .071 38)", "oklch(95% .032 38)"]
+      },
+      "focus": {
+        "role": "tertiary", "displayName": "焦點深橘",
+        "tonalRamp": ["oklch(15% .042 38)", "oklch(27% .099 38)", "oklch(39% .141 38)", "oklch(51% .141 38)", "oklch(63% .141 38)", "oklch(75% .113 38)", "oklch(86% .077 38)", "oklch(95% .035 38)"]
+      }
+    },
+    "shadows": [{"name": "identity-panel", "value": "0 6px 18px #193e361c", "purpose": "展開身分切換面板。"}],
+    "breakpoints": [{"name": "wide", "value": "48rem"}]
+  },
+  "components": [
+    {
+      "name": "提交", "kind": "button", "refersTo": "button-primary",
+      "description": "建立或提交目前的操作。",
+      "html": "<button class=\"ds-submit\">成立待付款訂單</button>",
+      "css": ".ds-submit{font:inherit;font-weight:650;color:white;background:var(--pine,#204d45);padding:.48rem 1rem;min-height:2.75rem;border:1px solid var(--pine,#204d45);border-radius:3px;cursor:pointer}.ds-submit:hover,.ds-submit:active{background:var(--pine-hover,#143a33)}.ds-submit:focus-visible{outline:3px solid var(--focus,#a23e1b);outline-offset:3px}"
+    },
+    {
+      "name": "次要操作", "kind": "button", "refersTo": "button-secondary",
+      "description": "在已付款訂單登記申請。",
+      "html": "<button class=\"ds-secondary\">登記退票申請</button>",
+      "css": ".ds-secondary{font:inherit;font-weight:650;color:var(--pine,#204d45);background:transparent;padding:.48rem 1rem;min-height:2.75rem;border:1px solid currentColor;border-radius:3px;cursor:pointer}.ds-secondary:hover{background:#f9efe5}.ds-secondary:focus-visible{outline:3px solid var(--focus,#a23e1b);outline-offset:3px}"
+    },
+    {
+      "name": "取消操作", "kind": "button", "refersTo": "button-destructive",
+      "description": "取消或放棄尚未付款的名額。",
+      "html": "<button class=\"ds-cancel\">整筆取消未付訂單</button>",
+      "css": ".ds-cancel{font:inherit;font-weight:650;color:var(--alert,#993e21);background:white;padding:.48rem 1rem;min-height:2.75rem;border:1px solid currentColor;border-radius:3px;cursor:pointer}.ds-cancel:hover{background:#f9efe5}.ds-cancel:focus-visible{outline:3px solid var(--focus,#a23e1b);outline-offset:3px}"
+    },
+    {
+      "name": "聯絡欄位", "kind": "input", "refersTo": "field",
+      "description": "具常駐標籤的原生輸入欄位。",
+      "html": "<label class=\"ds-label\">姓名<input autocomplete=\"name\" required></label>",
+      "css": ".ds-label{display:block;font:inherit;font-weight:620;color:var(--ink,#193e36)}.ds-label input{box-sizing:border-box;display:block;width:100%;min-height:2.75rem;margin-top:.22rem;padding:.48rem .65rem;font:inherit;color:var(--ink,#193e36);background:white;border:1px solid #788e7c;border-radius:3px}.ds-label input:focus-visible{outline:3px solid var(--focus,#a23e1b);outline-offset:3px}"
+    },
+    {
+      "name": "角色導覽", "kind": "nav", "refersTo": "navigation",
+      "description": "底線表示目前頁面。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"主要導覽\"><a href=\"/\" aria-current=\"page\">活動</a><a href=\"/me\">個人頁</a></nav>",
+      "css": ".ds-nav{display:flex;gap:1.6rem;border-block:1px solid var(--line,#b5c7b7)}.ds-nav a{display:inline-flex;align-items:center;min-height:2.75rem;color:var(--ink,#193e36);text-decoration:none;text-underline-offset:.2em}.ds-nav a[aria-current],.ds-nav a:hover{text-decoration:underline}.ds-nav a[aria-current]{font-weight:700;text-decoration-thickness:2px}.ds-nav a:focus-visible{outline:3px solid var(--focus,#a23e1b);outline-offset:3px}"
+    },
+    {
+      "name": "票區對頁", "kind": "custom", "refersTo": "comparison",
+      "description": "並排呈現各區同口徑的票價與名額。",
+      "html": "<div class=\"ds-spread\"><div><b>A 區</b><small>含費單價</small><strong>NT$1,800</strong><span>可購 3 張</span></div><div><b>B 區</b><small>含費單價</small><strong>NT$1,200</strong><span>可購 3 張</span></div></div>",
+      "css": ".ds-spread{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:var(--leaf,#e2efdf);color:var(--ink,#193e36);border-block:1px solid #91ab98;font-variant-numeric:tabular-nums}.ds-spread>div{display:grid;gap:.12rem;padding:.85rem .8rem}.ds-spread>div+div{border-left:1px dashed #91ab98}.ds-spread b{font-size:1.45rem}.ds-spread small{color:var(--muted,#4d6559)}.ds-spread strong{font-size:1.32rem}.ds-spread span{margin-top:.5rem}"
+    }
+  ],
+  "narrative": {
+    "northStar": "藝文節目摺頁",
+    "overview": "買家在手機上比較票區，客服和營運在桌前逐筆核對。兩種情境共用清楚的日期、靠齊的數字與留白；紙面上的虛線把可以對照的資料分開。",
+    "keyCharacteristics": ["松綠場次帶搭配月／日印記。", "同類資料在同一欄，保留票價與張數的單位。", "狀態旁寫出下一個能採取的動作。"],
+    "dos": ["保留文字狀態，即使無法分辨色彩也能判斷下一步。", "把候補、訂單和可入場的電子票清楚區分。"],
+    "donts": ["不用示意碼代替真正的入場憑證。"]
+  }
+}

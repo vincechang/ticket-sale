@@ -30,7 +30,7 @@ class NewPublicCapacity(Journey):
         self.post("/waitlist", actor, zone=zone, qty=qty)
 
     def other_price_choice(self, page, price):
-        option = re.search(rf'<option value="([^"]+)">A 區 · 另批核定 NT\${price}／張', page)
+        option = re.search(rf'<option value="([^"]+)"[^>]*>A 區 · 另批核定 NT\${price}／張', page)
         self.assertIsNotNone(option, f"購票表單缺少另批核定單價 NT${price}")
         return option[1]
 

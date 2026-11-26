@@ -4,7 +4,7 @@ from ticketing.web import Problem, command, form, stamp, view
 @view("/ops")
 def clock_panel(ctx):
     fields = '<label>推進秒數 <input name="seconds" type="number" min="1" max="86400" value="60" required></label>'
-    return (f"<section><h2>測試時鐘</h2><p>本場測試停售：{stamp(ctx.cutoff)}（臺灣）。"
+    return (f'<section id="clock"><h2>測試時鐘</h2><p>本場測試停售：{stamp(ctx.cutoff)}（臺灣）。'
             "推進後將依新時間處理期限。</p>" + form("/demo/clock", fields, "推進測試時間") + "</section>")
 
 

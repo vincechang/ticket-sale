@@ -55,6 +55,23 @@ class OfferJourney(Journey):
 
 
 class OfferCheckout(OfferJourney):
+    def test_personal_tasks_put_the_earliest_payable_deadline_first(self):
+        self.configure(capacities=(1, 1))
+        original = self.hold()
+        wait_id = self.register("bob")
+        self.release(original)
+        fields = OrderForm(self.get("/", "bob")).fields
+        page = self.post("/order", "bob", **dict(fields, zone="B", qty=1, **CONTACT))
+        order_id, = order_ids(page)
+        tasks = re.search(r'<section id="tasks">(.*?)</section>', page, re.S)[1]
+        self.assertLess(tasks.index(f'href="#{order_id}"'), tasks.index(wait_id))
+        self.assertNotIn(wait_id, self.get("/me", "alice"))
+
+        pending_review = self.post("/pay", "bob", order_id=order_id, outcome="unknown")
+        tasks = re.search(r'<section id="tasks">(.*?)</section>', pending_review, re.S)[1]
+        self.assertNotIn(order_id, tasks)
+        self.assertIn(wait_id, tasks)
+
     def test_inbox_and_personal_registration_open_the_owners_unconfirmed_offer(self):
         self.configure(capacities=(1, 1))
         original = self.hold()

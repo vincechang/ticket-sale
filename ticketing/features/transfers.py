@@ -43,7 +43,8 @@ def correct_contact(ctx):
 
 def support_order_tools(ctx, order):
     fields = contact_fields(order["name"], order["email"], order["phone"])
-    controls = [form("/order/contact", fields, "更正訂單聯絡資料", order_id=order["id"])]
+    edit = form("/order/contact", fields, "更正訂單聯絡資料", order_id=order["id"])
+    controls = [f'<details><summary>更正聯絡資料</summary>{edit}</details>']
     if order["status"] == "paid":
         for ticket in ctx.db.execute(TICKET_RECORDS + " WHERE t.order_id=? ORDER BY t.rowid", (order["id"],)):
             controls.append(f'<p>票號：{esc(ticket["id"])} · 持票帳號：{esc(ticket["holder"])}</p>')
@@ -90,14 +91,22 @@ def transfer_ticket(ctx):
     return "/support?" + urlencode({"q": ticket["order_id"]})
 
 
-@view("/me")
-def received_tickets(ctx):
+@view("/me", priority=20)
+def held_tickets(ctx):
     tickets = ctx.db.execute(
-        """SELECT t.id FROM tickets t JOIN orders o ON o.id=t.order_id
-           WHERE t.holder=? AND t.holder<>o.account ORDER BY t.rowid""", (ctx.actor,),
+        """SELECT t.id,o.zone,a.at AS admitted FROM tickets t JOIN orders o ON o.id=t.order_id
+           LEFT JOIN audit a ON a.kind='admit' AND a.ref=t.id
+           WHERE t.holder=? ORDER BY a.at IS NOT NULL,t.rowid""", (ctx.actor,),
     )
-    links = "".join(f'<li>{ticket_link(ticket["id"])}</li>' for ticket in tickets)
-    return f"<section><h2>我收到的電子票</h2><ul>{links}</ul></section>" if links else ""
+    links = []
+    for ticket in tickets:
+        state = "尚未入場" if ticket["admitted"] is None else "已入場"
+        links.append(f'<li><strong>{esc(ticket["zone"])} 區 · {state}</strong>'
+                     f'{ticket_link(ticket["id"], "查看票面")}</li>')
+    content = "<p>尚無電子票。付款成功或收到轉讓後，可在這裡開啟票面。</p>"
+    if links:
+        content = '<ul class="ticket-list">' + "".join(links) + "</ul>"
+    return f'<section id="tickets"><h2>我的電子票</h2>{content}</section>'
 
 
 def code_digest(code):
@@ -136,16 +145,16 @@ def check_code(ctx):
     return "/support?" + urlencode(result) + "#code-check"
 
 
-@view("/support")
+@view("/support", priority=30)
 def verification_panel(ctx):
     result = ""
     if "checked" in ctx.data:
         ticket = ctx.db.execute(TICKET_RECORDS + " WHERE t.id=?", (ctx.data["checked"],)).fetchone()
         ref = f'票號：{esc(ticket["id"])} · ' if ticket else ""
         status = code_status(ticket, ctx.data.get("digest", ""))
-        result = f'<p>查驗結果：{ref}{CODE_STATUS[status]}</p>'
+        result = f'<p class="notice">查驗結果：{ref}{CODE_STATUS[status]}</p>'
     fields = ('<label>測試入場碼 <input type="password" name="code" autocomplete="off" required></label>'
               '<label>操作 <select name="operation"><option value="check">只查驗入場碼</option>'
               '<option value="admit">記錄測試入場（限一次）</option></select></label>')
-    check = form("/ticket/check", fields, "送出")
+    check = form("/ticket/check", fields, "送出驗碼操作")
     return f'<section id="code-check"><h2>本機測試驗碼</h2>{result}{check}</section>'
