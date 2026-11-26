@@ -1,6 +1,7 @@
 import re
 import secrets
 
+from ticketing.features.payment_review import refund_request_panel
 from ticketing.features.payments import order_payment
 from ticketing.web import Problem, command, esc, form, reference, stamp, view
 
@@ -13,17 +14,22 @@ POSTER = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200"
  <text x="32" y="151" fill="white" font-size="39">展演廳首場</text>
 </svg>"""
 
-CONTACT_FIELDS = (
-    '<fieldset><legend>訂單聯絡資料</legend>'
-    '<label>姓名 <input name="name" autocomplete="name" required></label>'
-    '<label>Email <input name="email" type="email" autocomplete="email" required></label>'
-    '<label>手機 <input name="phone" type="tel" autocomplete="tel" required></label></fieldset>'
-)
-
 ORDER_STATUS = {
     "pending": "待付款", "confirming": "付款確認中", "paid": "已付款",
     "cancelled": "已取消", "expired": "已逾期",
 }
+
+
+def contact_fields(name="", email="", phone=""):
+    return (
+        '<fieldset><legend>訂單聯絡資料</legend>'
+        f'<label>姓名 <input name="name" value="{esc(name)}" autocomplete="name" required></label>'
+        f'<label>Email <input name="email" type="email" value="{esc(email)}" autocomplete="email" required></label>'
+        f'<label>手機 <input name="phone" type="tel" value="{esc(phone)}" autocomplete="tel" required></label></fieldset>'
+    )
+
+
+CONTACT_FIELDS = contact_fields()
 
 
 def contact_details(data):
@@ -102,30 +108,39 @@ def create_order(ctx):
         raise Problem("這個票區的可購張數不足，請重新查看活動頁。", 409)
     if qty > ctx.remaining(ctx.actor):
         raise Problem("超過下單帳號本場的剩餘購買額度。", 409)
+    order_id = create_pending_order(ctx, zone, qty, price, min(ctx.now + 600, ctx.cutoff), key)
+    return f"/me#{order_id}"
+
+
+def create_pending_order(ctx, zone, qty, price, deadline, request_key):
     name, email, phone = contact_details(ctx.data)
     order_id = reference("O")
     ctx.db.execute(
         """INSERT INTO orders(id,account,zone,qty,price,name,email,phone,status,created,deadline,request_key)
            VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?)""",
-        (order_id, ctx.actor, zone, qty, price, name, email, phone,
-         ctx.now, min(ctx.now + 600, ctx.cutoff), key),
+        (order_id, ctx.actor, zone, qty, price, name, email, phone, ctx.now, deadline, request_key),
     )
     ctx.audit("order", order_id, zone, qty)
-    return f"/me#{order_id}"
+    return order_id
 
 
 @view("/me")
 def my_orders(ctx):
-    orders = ctx.db.execute("SELECT * FROM orders WHERE account=? ORDER BY created DESC, rowid DESC", (ctx.actor,))
+    orders = ctx.db.execute(
+        """SELECT o.*, w.id AS selected_offer FROM orders o
+           LEFT JOIN waitlist w ON w.id=? AND w.order_id=o.id
+           WHERE o.account=? ORDER BY o.created DESC,o.rowid DESC""", (ctx.data.get("offer"), ctx.actor),
+    )
     cards = []
     for order in orders:
         order_id = esc(order["id"])
+        anchor = ' id="offer"' if order["selected_offer"] else ""
         cards.append(
-            f'<article id="{order_id}"><h3>訂單號 {order_id}</h3>'
+            f'<article id="{order_id}"><h3{anchor}>訂單號 {order_id}</h3>'
             f'<p>{esc(order["zone"])} 區 · {order["qty"]} 張 · {ORDER_STATUS[order["status"]]}</p>'
             f'<p>含費單價 NT${order["price"]:,} · 合計 NT${order["price"] * order["qty"]:,}</p>'
             f'<p>付款期限：{stamp(order["deadline"])}（臺灣）</p>'
             f'<p>聯絡人：{esc(order["name"])} · Email：{esc(order["email"])} · 手機：{esc(order["phone"])}</p>'
-            f'{order_payment(ctx, order)}</article>'
+            f'{order_payment(ctx, order)}{refund_request_panel(ctx, order)}</article>'
         )
     return "<section><h2>我的訂單</h2>" + ("".join(cards) or "<p>尚無訂單。</p>") + "</section>"

@@ -138,7 +138,16 @@ class NewPublicCapacity(Journey):
         self.post("/cancel", "staff", order_id=original)
         self.assertIn("A 區 · 另批核定含費單價 NT$1,450 · 可購 1 張", visible_text(self.get("/")))
         self.post("/ops/capacity", "ops", **self.adjustment("increase", "A", 1, 1450))
-        self.assertIn("A 區 · 需求 2 張 · 狀態：已獲配", visible_text(self.get("/me", "bob")))
+        awarded = self.get("/me", "bob")
+        self.assertIn("A 區 · 需求 2 張 · 狀態：已獲配", visible_text(awarded))
+        link = re.search(r'href="(/me\?offer=[^"]+)"', awarded)[1]
+        entry = self.get(link, "bob")
+        self.assertIn("A 區 · 2 張 · 含費單價 NT$1,450", visible_text(entry))
+        wait_id = re.search(r'action="/offer/checkout">.*?name="wait_id" value="([^"]+)"', entry, re.S)[1]
+        order = self.post("/offer/checkout", "bob", wait_id=wait_id, name="Bob", email="bob@example.test",
+                          phone="0912345678", price=1800)
+        self.assertIn("含費單價 NT$1,450 · 合計 NT$2,900", visible_text(order))
+        self.assertIn("A 區 · 另批核定含費單價 NT$1,450 · 可購 0 張", visible_text(self.get("/")))
         self.assertIn("狀態：候補中", self.get("/me", "alice"))
 
     def test_invalid_or_unauthorized_adjustments_leave_both_balances_and_history_intact(self):
