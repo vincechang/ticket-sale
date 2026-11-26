@@ -7,7 +7,7 @@ from tests.test_orders import OrderForm, visible_text
 from tests.test_waitlist import registration_forms, registration_ids
 
 
-class ReleasedCapacity(Journey):
+class AllocationJourney(Journey):
     def order_fields(self, actor, zone, qty):
         fields = OrderForm(self.get("/", actor)).fields
         self.assertIn("request_key", fields)
@@ -36,6 +36,8 @@ class ReleasedCapacity(Journey):
         self.assertIsNotNone(match, wait_id)
         return visible_text(match[1])
 
+
+class ReleasedCapacity(AllocationJourney):
     def test_one_released_ticket_goes_to_the_first_whole_request_and_stays_off_sale(self):
         self.configure(capacities=(1, 2))
         stale_form = self.order_fields("dan", "A", 1)
